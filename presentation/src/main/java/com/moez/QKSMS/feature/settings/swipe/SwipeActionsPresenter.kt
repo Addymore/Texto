@@ -35,12 +35,15 @@ class SwipeActionsPresenter @Inject constructor(
 
     init {
         val actionLabels = context.resources.getStringArray(R.array.settings_swipe_actions)
+        fun labelForAction(action: Int): String = actionLabels.getOrElse(action) {
+            if (action == Preferences.SWIPE_ACTION_LOCK) "Lock" else actionLabels.firstOrNull().orEmpty()
+        }
 
         disposables += prefs.swipeRight.asObservable()
-                .subscribe { action -> newState { copy(rightLabel = actionLabels[action], rightIcon = iconForAction(action)) } }
+                .subscribe { action -> newState { copy(rightLabel = labelForAction(action), rightIcon = iconForAction(action)) } }
 
         disposables += prefs.swipeLeft.asObservable()
-                .subscribe { action -> newState { copy(leftLabel = actionLabels[action], leftIcon = iconForAction(action)) } }
+                .subscribe { action -> newState { copy(leftLabel = labelForAction(action), leftIcon = iconForAction(action)) } }
     }
 
     override fun bindIntents(view: SwipeActionsView) {
@@ -76,6 +79,7 @@ class SwipeActionsPresenter @Inject constructor(
         Preferences.SWIPE_ACTION_READ -> R.drawable.ic_check_white_24dp
         Preferences.SWIPE_ACTION_UNREAD -> R.drawable.ic_markunread_black_24dp
         Preferences.SWIPE_ACTION_SPEAK -> R.drawable.ic_speaker_black_24dp
+        Preferences.SWIPE_ACTION_LOCK -> R.drawable.ic_texto_privacy
         else -> 0
     }
 

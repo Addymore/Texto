@@ -51,8 +51,7 @@ class ReachableMessagesLayout @JvmOverloads constructor(context: Context, attrs:
                     if (avgDy > 0f) {
                         val next = (twoFingerInitialHeight + avgDy * 0.65f).toInt().coerceIn(dp(72), restingHeight + dp(110))
                         scheduleResize(next)
-                        findViewById<TextView>(R.id.textoSubtitle)?.text =
-                            if (privateGesture.armed && next >= restingHeight + dp(72)) "Private messages" else restingSubtitle
+                        findViewById<TextView>(R.id.textoSubtitle)?.text = restingSubtitle
                     }
                 }
             }
@@ -145,7 +144,7 @@ class ReachableMessagesLayout @JvmOverloads constructor(context: Context, attrs:
                 val dy = event.y - downY
                 val next = (initialHeight + dy * 0.65f).toInt().coerceIn(dp(72), restingHeight + dp(110))
                 scheduleResize(next)
-                findViewById<TextView>(R.id.textoSubtitle).text = if (privatePullEnabled && privateGesture.armed && next >= restingHeight + dp(72)) "Private messages" else restingSubtitle
+                findViewById<TextView>(R.id.textoSubtitle)?.text = restingSubtitle
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val target = if (header.height > restingHeight) restingHeight else header.height
@@ -175,7 +174,7 @@ class ReachableMessagesLayout @JvmOverloads constructor(context: Context, attrs:
             val current = if (desiredHeight >= 0) desiredHeight else header.height
             val next = (current-dyUnconsumed*0.55f).toInt().coerceAtMost(restingHeight+dp(110))
             scheduleResize(next); consumed[1] += dyUnconsumed
-            findViewById<TextView>(R.id.textoSubtitle).text = if (privatePullEnabled && privateGesture.armed && next >= restingHeight+dp(72)) "Private messages" else restingSubtitle
+            findViewById<TextView>(R.id.textoSubtitle)?.text = restingSubtitle
         }
     }
     override fun onNestedScroll(target: View, dxConsumed: Int, dyConsumed: Int, dxUnconsumed: Int, dyUnconsumed: Int, type: Int) = onNestedScroll(target,dxConsumed,dyConsumed,dxUnconsumed,dyUnconsumed,type,IntArray(2))

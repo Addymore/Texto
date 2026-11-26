@@ -75,6 +75,7 @@ class Preferences @Inject constructor(
         const val SWIPE_ACTION_READ = 5
         const val SWIPE_ACTION_UNREAD = 6
         const val SWIPE_ACTION_SPEAK = 7
+        const val SWIPE_ACTION_LOCK = 8
 
         const val BLOCKING_MANAGER_QKSMS = 0
         const val BLOCKING_MANAGER_CC = 1

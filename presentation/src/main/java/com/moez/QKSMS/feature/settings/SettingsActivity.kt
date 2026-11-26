@@ -40,6 +40,9 @@ class SettingsActivity : QkThemedActivity() {
         router = Conductor.attachRouter(this, binding.container, savedInstanceState)
         if (!router.hasRootController()) {
             router.setRoot(RouterTransaction.with(SettingsController()))
+            if (intent.getStringExtra("open_screen") == "swipe") {
+                router.pushController(RouterTransaction.with(dev.octoshrimpy.quik.feature.settings.swipe.SwipeActionsController()))
+            }
         }
     }
 

@@ -55,6 +55,7 @@ interface MainView : QkView<MainState> {
     fun showRenameDialog(conversationName: String)
     fun showChangelog(changelog: ChangelogManager.CumulativeChangelog)
     fun showArchivedSnackbar(countConversationsArchived: Int, isArchiving: Boolean)
+    fun lockConversation(threadId: Long)
     fun drawerToggled(opened: Boolean)
 }
 

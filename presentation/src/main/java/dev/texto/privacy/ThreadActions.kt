@@ -24,9 +24,9 @@ object ThreadActions {
                     return@setItems
                 }
                 val policy = TextoPolicy(activity)
-                if (which == 1 && !policy.hasPin()) {
-                    Toast.makeText(activity,"Create a privacy PIN, then long-press the conversation to lock it.",Toast.LENGTH_LONG).show()
-                    activity.startActivity(Intent(activity,ProtectionActivity::class.java)); return@setItems
+                if (which == 1) {
+                    lockConversation(activity, id)
+                    return@setItems
                 }
                 Thread {
                     val result = runCatching {
@@ -66,6 +66,61 @@ object ThreadActions {
                 }.start()
             }.show()
     }
+    fun lockConversation(activity: Activity, id: Long, onDone: (() -> Unit)? = null) {
+        val policy = TextoPolicy(activity)
+        if (!policy.hasPin()) {
+            PrivacyGate.showDirectPinFingerprintSetup(activity) {
+                lockConversation(activity, id, onDone)
+            }
+            return
+        }
+        Thread {
+            val result = runCatching {
+                Realm.getDefaultInstance().use { realm ->
+                    val thread = realm.where(Conversation::class.java).equalTo("id", id).findFirst() ?: return@use
+                    check(!thread.textoLocked || PrivacyGate.unlocked)
+                    policy.save("locked", policy.entries("locked") + thread.recipients.map { it.address })
+                    realm.executeTransaction {
+                        realm.where(Conversation::class.java).findAll().forEach { conversation ->
+                            if (conversation.recipients.any { policy.decision(it.address).locked }) {
+                                conversation.textoLocked = true
+                                conversation.archived = true
+                                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                    val manager = activity.getSystemService(NotificationManager::class.java)
+                                    manager.getNotificationChannel("notifications_${conversation.id}")?.let { channel ->
+                                        channel.name = "Protected conversation"
+                                        channel.description = "Content hidden by Texto"
+                                        manager.createNotificationChannel(channel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                activity.getSystemService(NotificationManager::class.java).cancelAll()
+                if (android.os.Build.VERSION.SDK_INT >= 25) {
+                    val manager = activity.getSystemService(android.content.pm.ShortcutManager::class.java)
+                    manager.removeAllDynamicShortcuts()
+                    manager.disableShortcuts(manager.pinnedShortcuts.map { it.id })
+                }
+                activity.sendBroadcast(
+                    Intent(activity, dev.octoshrimpy.quik.feature.widget.WidgetProvider::class.java)
+                        .setAction("${activity.packageName}.action.ACTION_NOTIFY_DATASET_CHANGED")
+                )
+            }
+            activity.runOnUiThread {
+                if (!activity.isDestroyed) {
+                    Toast.makeText(
+                        activity,
+                        if (result.isSuccess) "Conversation locked." else "Could not lock conversation. Please try again.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    onDone?.invoke()
+                }
+            }
+        }.start()
+    }
+
     private fun moveOut(activity: Activity, id: Long, archive: Boolean) {
         Thread {
             val result=runCatching {

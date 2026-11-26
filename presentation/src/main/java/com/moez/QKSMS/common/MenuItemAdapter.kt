@@ -50,8 +50,8 @@ class MenuItemAdapter @Inject constructor(private val context: Context, private 
 
             field = value
 
-            notifyItemChanged(old)
-            notifyItemChanged(new)
+            if (old >= 0) notifyItemChanged(old)
+            if (new >= 0) notifyItemChanged(new)
         }
 
     fun setData(@ArrayRes titles: Int, @ArrayRes values: Int = -1) {
@@ -73,7 +73,9 @@ class MenuItemAdapter @Inject constructor(private val context: Context, private 
 
         return QkBindingViewHolder(binding).apply {
             binding.root.setOnClickListener {
-                val menuItem = getItem(adapterPosition)
+                val pos = adapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                val menuItem = getItem(pos)
                 menuItemClicks.onNext(menuItem.actionId)
             }
         }

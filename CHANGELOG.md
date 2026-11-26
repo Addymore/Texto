@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.2 — 26 November 2026
+
+- Always return to normal messages (Inbox) when leaving Texto from Archive or Locked messages.
+- Two-finger pull-down and Lock actions now propose setting up Fingerprint/PIN directly in place when no PIN is configured, and no longer display any visible hint about the private gesture on the inbox header.
+- Replaced the unstyled top-right overflow popup with a modern, theme-aware card-styled menu (`Settings`, `Themes & cards`, `Swipe actions`, `Privacy & protection`).
+- Added `Lock` as a configurable Swipe Right / Swipe Left option alongside `Archive`, `Delete`, and other conversation swipe actions, with locale-safe label fallback.
+- Fixed potential negative-index `notifyItemChanged(-1)` and `NO_POSITION` click edge cases in `MenuItemAdapter`, and ensured `NavItem.INBOX` resets reliably from any page.
+
 ## 1.8.1 — 24 October 2026
 
 - Fixed message bubbles bypassing the chosen card finish under OEM presets. SMS and MMS surfaces now use the same renderer as other cards, including outlines, gradients, shapes and no-card mode.

@@ -57,6 +57,10 @@ class SwipeActionsController : QkController<SwipeActionsControllerBinding, Swipe
         appComponent.inject(this)
 
         actionsDialog.adapter.setData(R.array.settings_swipe_actions)
+        if (actionsDialog.adapter.data.none { it.actionId == dev.octoshrimpy.quik.util.Preferences.SWIPE_ACTION_LOCK }) {
+            actionsDialog.adapter.data = actionsDialog.adapter.data +
+                dev.octoshrimpy.quik.common.MenuItem("Lock", dev.octoshrimpy.quik.util.Preferences.SWIPE_ACTION_LOCK)
+        }
     }
 
     override fun onViewCreated() {

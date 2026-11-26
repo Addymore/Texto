@@ -224,12 +224,30 @@ class MainActivity : QkThemedActivity(), MainView {
         super.onResume()
         activityResumedIntent.onNext(true)
         if (::binding.isInitialized) {
+            if (dev.texto.privacy.PrivacyGate.consumeReturnToInbox()) {
+                conversationsAdapter.clearSelection()
+                binding.toolbarSearch.text?.clear()
+                binding.drawerLayout.closeDrawers()
+                backPressedSubject.onNext(NavItem.INBOX)
+            }
             dev.texto.privacy.InboxArtwork.apply(this, binding.textoReachable, binding.textoHeader, binding.textoTitle, binding.textoSubtitle)
             dev.texto.privacy.TextoAppearance.smooth(binding.recyclerView)
             dev.texto.privacy.TextoAppearance.refreshRate(this)
             binding.textoNavigation.rebuild()
             binding.textoNavigation.isVisible = !searchVisible && dev.texto.privacy.BottomNavigation.enabled(this)
         }
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations && !dev.texto.privacy.PrivacyGate.launchingExternalPicker && ::binding.isInitialized) {
+            if (binding.drawer.archived.isActivated) {
+                conversationsAdapter.clearSelection()
+                binding.toolbarSearch.text?.clear()
+                binding.drawerLayout.closeDrawers()
+                backPressedSubject.onNext(NavItem.INBOX)
+            }
+        }
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent?) =
@@ -300,6 +318,10 @@ class MainActivity : QkThemedActivity(), MainView {
                     selectedConversations > 1
             findItem(R.id.block)?.isVisible = selectedConversations != 0
             findItem(R.id.rename)?.isVisible = selectedConversations == 1
+            findItem(R.id.texto_settings_menu)?.apply {
+                isVisible = selectedConversations == 0
+                icon?.setTint(resolveThemeColor(android.R.attr.textColorPrimary))
+            }
         }
 
         listOf(binding.drawer.plusBadge1, binding.drawer.plusBadge2).forEach { badge ->
@@ -518,15 +540,21 @@ class MainActivity : QkThemedActivity(), MainView {
             it.show()
         }
 
+    override fun lockConversation(threadId: Long) {
+        dev.texto.privacy.ThreadActions.lockConversation(this, threadId)
+    }
+
     override fun onCreateOptionsMenu(menu: Menu?) =
         menu?.let {
             menuInflater.inflate(R.menu.main, it)
+            it.findItem(R.id.texto_settings_menu)?.icon?.setTint(resolveThemeColor(android.R.attr.textColorPrimary))
             super.onCreateOptionsMenu(it)
         } ?: false
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == R.id.texto_settings_menu) {
-            startActivity(Intent(this, dev.octoshrimpy.quik.feature.settings.SettingsActivity::class.java))
+            val anchor = binding.toolbar.findViewById<View>(R.id.texto_settings_menu) ?: binding.toolbar
+            dev.texto.privacy.TextoOverflowMenu.show(this, anchor)
         } else optionsItemIntent.onNext(item.itemId)
         return true
     }

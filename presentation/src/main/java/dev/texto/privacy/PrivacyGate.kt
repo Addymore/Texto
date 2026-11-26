@@ -19,10 +19,84 @@ object PrivacyGate : Application.ActivityLifecycleCallbacks {
     val session = VaultSession()
     val unlocked get() = session.unlocked
     var launchingExternalPicker = false
+    @Volatile private var returnToInboxOnResume = false
     private var started = 0
+
+    fun consumeReturnToInbox(): Boolean {
+        val value = returnToInboxOnResume
+        returnToInboxOnResume = false
+        return value
+    }
+
+    fun showDirectPinFingerprintSetup(activity: Activity, onConfigured: () -> Unit) {
+        val policy = TextoPolicy(activity)
+        val d = activity.resources.displayMetrics.density
+        val ink = TextoAppearance.readableText(activity)
+        val hasBiometric = androidx.biometric.BiometricManager.from(activity)
+            .canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
+            androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+        val container = android.widget.LinearLayout(activity).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((22 * d).toInt(), (8 * d).toInt(), (22 * d).toInt(), 0)
+        }
+        container.addView(android.widget.TextView(activity).apply {
+            text = if (hasBiometric) {
+                "Create a 6–12 digit PIN to protect locked messages. Fingerprint unlock will be enabled automatically."
+            } else {
+                "Create a 6–12 digit PIN to protect locked messages."
+            }
+            textSize = 14f
+            setTextColor(ink)
+            setPadding(0, 0, 0, (12 * d).toInt())
+        })
+        fun pinField(hintText: String) = com.google.android.material.textfield.TextInputEditText(activity).apply {
+            hint = hintText
+            setTextColor(ink)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            container.addView(this)
+        }
+        val first = pinField("New PIN (6–12 digits)")
+        val second = pinField("Confirm PIN")
+        val dialog = TextoDialogs.builder(activity)
+            .setTitle(if (hasBiometric) "Set up Fingerprint & PIN" else "Set up Privacy PIN")
+            .setView(container)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val value = first.text?.toString().orEmpty()
+                if (!value.matches(Regex("[0-9]{6,12}")) || value != second.text?.toString().orEmpty()) {
+                    first.error = "Use 6–12 matching digits"
+                    return@setOnClickListener
+                }
+                dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).isEnabled = false
+                Thread {
+                    policy.setPin(value)
+                    activity.runOnUiThread {
+                        if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                        dialog.dismiss()
+                        Toast.makeText(
+                            activity,
+                            if (hasBiometric) "PIN & fingerprint protection enabled." else "Privacy PIN enabled.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        onConfigured()
+                    }
+                }.start()
+            }
+        }
+        dialog.show()
+    }
+
     fun pullDown(activity: MainActivity) {
         if (!TextoPolicy(activity).hasPin()) {
-            Toast.makeText(activity, "Create your privacy PIN in Settings → Privacy & protection first.", Toast.LENGTH_LONG).show()
+            showDirectPinFingerprintSetup(activity) {
+                session.request()
+                if (session.authenticate()) {
+                    activity.startActivity(Intent(activity, VaultActivity::class.java))
+                }
+            }
             return
         }
         session.request()
@@ -89,7 +163,10 @@ object PrivacyGate : Application.ActivityLifecycleCallbacks {
     override fun onActivityPaused(a: Activity) { if (protected(a)) a.window.decorView.visibility = View.INVISIBLE }
     override fun onActivityStopped(a: Activity) {
         started = (started - 1).coerceAtLeast(0)
-        if (started == 0 && !a.isChangingConfigurations && !launchingExternalPicker) session.lock()
+        if (started == 0 && !a.isChangingConfigurations && !launchingExternalPicker) {
+            session.lock()
+            returnToInboxOnResume = true
+        }
     }
     override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
     override fun onActivityDestroyed(a: Activity) {}

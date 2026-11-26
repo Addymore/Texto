@@ -1,0 +1,4 @@
+- Always return to normal messages when leaving the app from Archive or Locked messages.
+- Direct Fingerprint/PIN setup dialog when pulling down with two fingers or locking a thread without a PIN set, with no visible header hint about the private gesture.
+- Modern theme-aware card-styled top-right overflow menu.
+- Added Lock as a configurable Swipe Right / Swipe Left action alongside Archive and Delete.

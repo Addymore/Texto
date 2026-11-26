@@ -1,5 +1,22 @@
 [
   {
+    "versionCode": 2346,
+    "versionName": "1.8.2",
+    "added": [
+      "Lock option for Swipe Right and Swipe Left conversation actions.",
+      "Direct in-place Fingerprint & PIN setup dialog when pulling down with two fingers or locking a conversation without a PIN configured."
+    ],
+    "improved": [
+      "Top-right three-dots menu now uses a modern theme-aware card popup matching your chosen card finish and accent color.",
+      "Leaving the app from Archive or Locked messages now always returns to normal messages next time."
+    ],
+    "fixed": [
+      "Hidden private-gesture hint on the inbox header to preserve privacy.",
+      "Fixed Swipe Actions locale-safety and MenuItemAdapter selection bounds."
+    ],
+    "removed": []
+  },
+  {
     "versionCode": 2345,
     "versionName": "1.8.1",
     "added": [],

@@ -331,6 +331,9 @@ class MainViewModel @Inject constructor(
                             }
                             else -> newState { copy(hasError = true) }
                         }
+                        NavItem.INBOX -> if (state.page !is Inbox) {
+                            newState { copy(page = Inbox(data = conversationRepo.getConversations(prefs.unreadAtTop.get()))) }
+                        }
                         NavItem.BACKUP -> navigator.showBackup()
                         NavItem.SCHEDULED -> navigator.showScheduled(null)
                         NavItem.BLOCKING -> navigator.showBlockedConversations()
@@ -561,6 +564,7 @@ class MainViewModel @Inject constructor(
                         Preferences.SWIPE_ACTION_READ -> markRead.execute(listOf(threadId))
                         Preferences.SWIPE_ACTION_UNREAD -> markUnread.execute(listOf(threadId))
                         Preferences.SWIPE_ACTION_SPEAK -> speakThreads.execute(listOf(threadId))
+                        Preferences.SWIPE_ACTION_LOCK -> view.lockConversation(threadId)
                     }
                 }
 

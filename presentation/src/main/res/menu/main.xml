@@ -98,5 +98,5 @@
         app:showAsAction="ifRoom" />
 
     <item android:id="@+id/texto_settings_menu" android:title="@string/title_settings"
-        android:icon="@drawable/ic_settings_black_24dp" app:showAsAction="never" />
+        android:icon="@drawable/ic_texto_more_vert" app:showAsAction="always" />
 </menu>
