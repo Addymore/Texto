@@ -97,6 +97,7 @@ class JumpToBottomPill(
         }
 
         pill = LinearLayout(activity).apply {
+            id = View.generateViewId()
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             elevation = 8f * d

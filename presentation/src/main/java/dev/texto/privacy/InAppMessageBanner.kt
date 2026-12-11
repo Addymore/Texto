@@ -151,6 +151,7 @@ object InAppMessageBanner {
             }
 
             container = LinearLayout(activity).apply {
+                id = View.generateViewId()
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 elevation = 10f * d

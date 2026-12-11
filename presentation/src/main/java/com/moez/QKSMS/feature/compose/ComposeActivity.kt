@@ -607,16 +607,10 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
 
         if (showingNoValidRecipients != noValidRecipients) {
             showingNoValidRecipients = noValidRecipients
-            ConstraintSet().apply {
-                clone(binding.contentView)
-                connect(
-                    R.id.messageList,
-                    ConstraintSet.BOTTOM,
-                    if (noValidRecipients) R.id.noValidRecipients else R.id.messageBackground,
-                    ConstraintSet.TOP,
-                    if (noValidRecipients) 0 else 12.dpToPx(this@ComposeActivity)
-                )
-                applyTo(binding.contentView)
+            (binding.messageList.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams)?.let { lp ->
+                lp.bottomToTop = if (noValidRecipients) R.id.noValidRecipients else R.id.messageBackground
+                lp.bottomMargin = if (noValidRecipients) 0 else 12.dpToPx(this@ComposeActivity)
+                binding.messageList.layoutParams = lp
             }
         }
 
