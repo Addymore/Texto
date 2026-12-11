@@ -176,8 +176,9 @@ class MainActivity : QkThemedActivity(), MainView {
         }
 
         syncingBinding = MainSyncingBinding.bind(binding.syncing.inflate()).also {
-            it.syncingProgress.progressTintList = ColorStateList.valueOf(theme.blockingFirst().theme)
-            it.syncingProgress.indeterminateTintList = ColorStateList.valueOf(theme.blockingFirst().theme)
+            val initialThemeColor = colors.theme().theme
+            it.syncingProgress.progressTintList = ColorStateList.valueOf(initialThemeColor)
+            it.syncingProgress.indeterminateTintList = ColorStateList.valueOf(initialThemeColor)
         }
 
         toggle.syncState()

@@ -106,6 +106,11 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
     @Inject lateinit var viewModelFactory: ViewModelProvider.Factory
 
     private var textoThreadId: Long = 0
+    private var guardedThreadId: Long = -1L
+    private var guardedUnlockedState: Boolean? = null
+    private var guardedPolicyRevision: Int = -1
+    private var showingNoValidRecipients: Boolean = false
+    private var attachRotated: Boolean? = null
     private lateinit var binding: ComposeActivityBinding
 
     override val activityVisibleIntent: Subject<Boolean> = PublishSubject.create()
@@ -207,8 +212,12 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
             .autoDisposable(scope())
     }
 
+    private val speechRecognitionAvailable: Boolean by lazy {
+        runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+    }
+
     private fun isSpeechRecognitionAvailable(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(this)
+        return speechRecognitionAvailable
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -219,9 +228,6 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
         showBackButton(true)
         viewModel.bindView(this)
 
-        binding.contentView.layoutTransition = LayoutTransition().apply {
-            disableTransitionType(LayoutTransition.CHANGING)
-        }
             chipsAdapter.view = binding.chips
 
             binding.chips.itemAnimator = null
@@ -232,7 +238,7 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
 
             binding.messageList.setHasFixedSize(true)
             binding.messageList.adapter = messageAdapter
-            dev.texto.privacy.TextoAppearance.smooth(binding.messageList)
+            dev.texto.privacy.TextoAppearance.smooth(binding.messageList, fixedSize = true)
             dev.texto.privacy.TextoAppearance.refreshRate(this)
 
             binding.messageAttachments.adapter = composeAttachmentAdapter
@@ -407,7 +413,6 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
 
     override fun onStart() {
         super.onStart()
-        activityVisibleIntent.onNext(true)
 
         // if first time stt icon is shown (since setting reset), pop up an instruction toast
         if (prefs.showStt.get() &&
@@ -418,6 +423,12 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
             prefs.showSttOffsetX.set(Float.MAX_VALUE)
             prefs.showSttOffsetY.set(Float.MAX_VALUE)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        guardedPolicyRevision = -1
+        activityVisibleIntent.onNext(true)
     }
 
     override fun onPause() {
@@ -436,7 +447,14 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
 
 
     override fun render(state: ComposeState) {
-        if (!dev.texto.privacy.PrivacyGate.guardConversation(this, state.threadId)) return
+        val unlockedNow = dev.texto.privacy.PrivacyGate.unlocked
+        val policyRev = dev.texto.privacy.TextoPolicy.revision
+        if (guardedThreadId != state.threadId || guardedUnlockedState != unlockedNow || guardedPolicyRevision != policyRev) {
+            if (!dev.texto.privacy.PrivacyGate.guardConversation(this, state.threadId)) return
+            guardedThreadId = state.threadId
+            guardedUnlockedState = unlockedNow
+            guardedPolicyRevision = policyRev
+        }
         if (state.hasError) {
             finish()
             return
@@ -455,9 +473,11 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
         binding.toolbarSubtitle.text = getString(R.string.compose_subtitle_results, state.searchSelectionPosition,
             state.searchResults)
 
+        val noValidRecipients = !state.editingMode && !state.loading && (state.validRecipientNumbers == 0)
+
         binding.toolbarTitle.setVisible(!state.editingMode)
         binding.chips.setVisible(state.editingMode)
-        binding.composeBar.setVisible(!state.loading)
+        binding.composeBar.setVisible(!state.loading && !noValidRecipients)
 
         // Don't set the adapters unless needed
         if (state.editingMode && binding.chips.adapter == null) binding.chips.adapter = chipsAdapter
@@ -503,7 +523,10 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
         binding.messageAttachments.setVisible(state.attachments.isNotEmpty())
         composeAttachmentAdapter.data = state.attachments
 
-        binding.attach.animate().rotation(if (state.attaching) 135f else 0f).start()
+        if (attachRotated != state.attaching) {
+            attachRotated = state.attaching
+            binding.attach.animate().rotation(if (state.attaching) 135f else 0f).start()
+        }
         binding.attaching.isVisible = state.attaching
 
         binding.shadeBackground.apply {
@@ -526,34 +549,35 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
         binding.audioMsgBackground.isVisible = state.audioMsgRecording
 
         binding.counter.text = state.remaining
-        binding.counter.setVisible(binding.counter.text.isNotBlank())
+        binding.counter.setVisible(!noValidRecipients && !state.loading && binding.counter.text.isNotBlank())
 
-        binding.sim.setVisible(state.subscription != null)
+        binding.sim.setVisible(!noValidRecipients && state.subscription != null)
         binding.sim.contentDescription = getString(R.string.compose_sim_cd, state.subscription?.displayName)
         binding.simIndex.text = state.subscription?.simSlotIndex?.plus(1)?.toString()
 
         // show either send, audio msg record, or sendScheduled button
-        binding.send.visibility = if (state.canSend && !state.loading && state.scheduled == 0L) View.VISIBLE else View.INVISIBLE
-        binding.recordAudioMsg.visibility = if (state.canSend && !state.loading) View.INVISIBLE else View.VISIBLE
-        binding.scheduledSend.visibility = if (state.canSend && (state.scheduled != 0L) && !state.loading) View.VISIBLE else View.INVISIBLE
-
-        // if not in editing mode, and there are no non-me participants that can be sent to,
-        // hide controls that allow constructing a reply and inform user no valid recipients
-        if (!state.editingMode && (state.validRecipientNumbers == 0)) {
-            binding.composeBar.visibility = View.GONE
-            binding.sim.visibility = View.GONE
+        if (noValidRecipients) {
+            binding.send.visibility = View.GONE
             binding.recordAudioMsg.visibility = View.GONE
+            binding.scheduledSend.visibility = View.GONE
             binding.noValidRecipients.visibility = View.VISIBLE
+        } else {
+            binding.noValidRecipients.visibility = View.GONE
+            binding.send.visibility = if (state.canSend && !state.loading && state.scheduled == 0L) View.VISIBLE else View.INVISIBLE
+            binding.recordAudioMsg.visibility = if (state.canSend && !state.loading) View.INVISIBLE else View.VISIBLE
+            binding.scheduledSend.visibility = if (state.canSend && (state.scheduled != 0L) && !state.loading) View.VISIBLE else View.INVISIBLE
+        }
 
-            // change constraint of messageList to constrain bottom to top of noValidRecipients
+        if (showingNoValidRecipients != noValidRecipients) {
+            showingNoValidRecipients = noValidRecipients
             ConstraintSet().apply {
                 clone(binding.contentView)
                 connect(
                     R.id.messageList,
                     ConstraintSet.BOTTOM,
-                    R.id.noValidRecipients,
+                    if (noValidRecipients) R.id.noValidRecipients else R.id.messageBackground,
                     ConstraintSet.TOP,
-                    0
+                    if (noValidRecipients) 0 else 12.dpToPx(this@ComposeActivity)
                 )
                 applyTo(binding.contentView)
             }
@@ -564,7 +588,7 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
             scheduleAction.onNext(true)
 
         // if stt is available and preference is set to show stt button
-        if (isSpeechRecognitionAvailable() && prefs.showStt.get()) {
+        if (!noValidRecipients && prefs.showStt.get() && isSpeechRecognitionAvailable()) {
             binding.speechToTextFrame.isVisible = true
 
             val xPercent = prefs.showSttOffsetX.get()
@@ -575,6 +599,8 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
                 binding.speechToTextFrame.x = (binding.contentView.x + (xPercent * binding.contentView.width))
                 binding.speechToTextFrame.y = (binding.contentView.y + (yPercent * binding.contentView.height))
             }
+        } else {
+            binding.speechToTextFrame.isVisible = false
         }
     }
 

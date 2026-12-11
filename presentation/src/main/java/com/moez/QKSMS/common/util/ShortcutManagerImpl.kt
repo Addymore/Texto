@@ -47,18 +47,26 @@ class ShortcutManagerImpl @Inject constructor(
         ShortcutBadger.applyCount(context, count)
     }
 
+    @Volatile
+    private var lastShortcutRefreshAt: Long = 0L
+
     /**
      * Replaces shortcuts with newly created ones of the top conversations. Respects rate limiting.
      */
     override fun updateShortcuts() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return
 
+        val now = System.currentTimeMillis()
+        if (now - lastShortcutRefreshAt < 60_000L) return
+
         val shortcutManager =
             context.getSystemService(Context.SHORTCUT_SERVICE) as ShortcutManager
         if (shortcutManager.isRateLimitingActive) return
 
+        lastShortcutRefreshAt = now
+        val policy = dev.texto.privacy.TextoPolicy(context)
         val shortcuts: List<ShortcutInfoCompat> = conversationRepo.getTopConversations()
-            .filter { c -> c.recipients.none { dev.texto.privacy.TextoPolicy(context).decision(it.address).let { it.archived || it.blocked } } }
+            .filter { c -> c.recipients.none { policy.decision(it.address).let { d -> d.archived || d.blocked } } }
             .take(
                 shortcutManager.maxShortcutCountPerActivity -
                         shortcutManager.manifestShortcuts.size
@@ -74,12 +82,21 @@ class ShortcutManagerImpl @Inject constructor(
     override fun getOrCreateShortcut(threadId: Long): ShortcutInfoCompat? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return null
 
-        val conv = conversationRepo.getConversation(threadId) ?: return null
-        if (conv.recipients.any { dev.texto.privacy.TextoPolicy(context).decision(it.address).let { it.archived || it.blocked } }) return null
-        val sc = createShortcutForConversation(conv)
-        pushShortcut(sc, conv)
-
-        return sc
+        return io.realm.Realm.getDefaultInstance().use { realm ->
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                realm.refresh()
+            }
+            val conv = realm.where(Conversation::class.java)
+                .equalTo("id", threadId)
+                .findFirst() ?: return@use null
+            val policy = dev.texto.privacy.TextoPolicy(context)
+            if (conv.recipients.any { policy.decision(it.address).let { d -> d.archived || d.blocked } }) {
+                return@use null
+            }
+            val sc = createShortcutForConversation(conv)
+            pushShortcut(sc, conv)
+            sc
+        }
     }
 
     private fun createShortcutForConversation(conversation: Conversation): ShortcutInfoCompat {

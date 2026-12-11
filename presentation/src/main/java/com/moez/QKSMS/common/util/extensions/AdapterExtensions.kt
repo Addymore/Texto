@@ -28,17 +28,22 @@ fun RecyclerView.Adapter<*>.autoScrollToStart(recyclerView: RecyclerView) {
 
             if (layoutManager.stackFromEnd) {
                 if (positionStart > 0) {
-                    notifyItemChanged(positionStart - 1)
+                    val previousIndex = positionStart - 1
+                    recyclerView.post {
+                        if (!recyclerView.isComputingLayout && previousIndex in 0 until getItemCount()) {
+                            notifyItemChanged(previousIndex)
+                        }
+                    }
                 }
 
                 val lastPosition = layoutManager.findLastVisibleItemPosition()
-                if (positionStart >= getItemCount() - 1 && lastPosition == positionStart - 1) {
-                    recyclerView.scrollToPosition(positionStart)
+                if (positionStart >= getItemCount() - itemCount && lastPosition >= positionStart - 1) {
+                    recyclerView.scrollToPosition((getItemCount() - 1).coerceAtLeast(0))
                 }
             } else {
                 val firstVisiblePosition = layoutManager.findFirstVisibleItemPosition()
-                if (firstVisiblePosition == 0) {
-                    recyclerView.scrollToPosition(positionStart)
+                if (firstVisiblePosition == 0 && positionStart == 0) {
+                    recyclerView.scrollToPosition(0)
                 }
             }
         }
@@ -46,8 +51,11 @@ fun RecyclerView.Adapter<*>.autoScrollToStart(recyclerView: RecyclerView) {
         override fun onItemRangeChanged(positionStart: Int, itemCount: Int) {
             val layoutManager = recyclerView.layoutManager as? LinearLayoutManager ?: return
 
-            if (!layoutManager.stackFromEnd) {
-                onItemRangeInserted(positionStart, itemCount)
+            if (!layoutManager.stackFromEnd && positionStart == 0) {
+                val firstVisiblePosition = layoutManager.findFirstVisibleItemPosition()
+                if (firstVisiblePosition == 0) {
+                    recyclerView.scrollToPosition(0)
+                }
             }
         }
     })

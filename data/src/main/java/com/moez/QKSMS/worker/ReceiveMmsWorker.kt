@@ -227,14 +227,13 @@ class ReceiveMmsWorker(appContext: Context, workerParams: WorkerParameters)
                             conversationRepo.markUnarchived(listOf(conversation.id))
                         }
 
-                        // update/create notification
+                        // update/create notification (also ensures the conversation's dynamic shortcut is pushed)
                         Timber.v("update/create notification")
                         notificationManager.update(conversation.id)
 
                         // update shortcuts
                         Timber.v("update shortcuts")
                         shortcutManager.updateShortcuts()
-                        shortcutManager.getOrCreateShortcut(conversation.id)
 
                         // update the badge and widget
                         Timber.v("update badge and widget")

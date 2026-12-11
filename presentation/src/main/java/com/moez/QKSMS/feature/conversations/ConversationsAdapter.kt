@@ -117,8 +117,8 @@ class ConversationsAdapter @Inject constructor(
         dev.texto.privacy.TextoAppearance.styleConversation(binding, conversation.messageCount, conversation.unreadCount, isSelected(conversation.id))
         val titleStyle = if (conversation.unread) Typeface.BOLD else Typeface.NORMAL
         val snippetStyle = if (conversation.draft.isNotEmpty()) Typeface.ITALIC else Typeface.NORMAL
-        if (binding.title.typeface?.style != titleStyle) binding.title.setTypeface(null, titleStyle)
-        if (binding.snippet.typeface?.style != snippetStyle) binding.snippet.setTypeface(null, snippetStyle)
+        if (binding.title.typeface?.style != titleStyle) binding.title.setTypeface(binding.title.typeface, titleStyle)
+        if (binding.snippet.typeface?.style != snippetStyle) binding.snippet.setTypeface(binding.snippet.typeface, snippetStyle)
         binding.root.contentDescription = "${title}, ${conversation.messageCount} messages, ${conversation.unreadCount} unread. ${conversation.snippet.orEmpty()}"
     }
 

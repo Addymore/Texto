@@ -1,0 +1,4 @@
+- Fix app freeze when receiving a new SMS notification while reading an older conversation
+- Fix cross-thread Realm access in ComposeViewModel and root LayoutTransition stalls in ComposeActivity
+- Eliminate main-thread Binder IPC stalls, redundant UI-thread Realm refreshes, and re-entrant RecyclerView observer updates
+- Close background worker Realm instances cleanly and streamline incoming SMS notification and shortcut handling

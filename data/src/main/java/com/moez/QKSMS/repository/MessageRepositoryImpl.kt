@@ -28,6 +28,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Telephony
 import android.provider.Telephony.Mms
@@ -98,6 +99,12 @@ open class MessageRepositoryImpl @Inject constructor(
         const val TELEPHONY_UPDATE_CHUNK_SIZE = 200
     }
 
+    private fun Realm.refreshIfBackground() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            refresh()
+        }
+    }
+
     private fun getMessagesBase(threadId: Long, query: String) =
         Realm.getDefaultInstance()
             .where(Message::class.java).equalTo("trashedAt", 0L)
@@ -124,19 +131,24 @@ open class MessageRepositoryImpl @Inject constructor(
 
     override fun getMessage(messageId: Long) =
         Realm.getDefaultInstance()
-            .also { it.refresh() }
+            .also { it.refreshIfBackground() }
             .where(Message::class.java).equalTo("trashedAt", 0L)
             .equalTo("id", messageId)
             .findFirst()
 
     override fun getUnmanagedMessage(messageId: Long) =
         Realm.getDefaultInstance().use { realm ->
-            getMessage(messageId)?.let(realm::copyFromRealm)
+            realm.refreshIfBackground()
+            realm.where(Message::class.java)
+                .equalTo("trashedAt", 0L)
+                .equalTo("id", messageId)
+                .findFirst()
+                ?.let(realm::copyFromRealm)
         }
 
     override fun getMessages(messageIds: Collection<Long>): RealmResults<Message> =
         Realm.getDefaultInstance()
-            .also { it.refresh() }
+            .also { it.refreshIfBackground() }
             .where(Message::class.java).equalTo("trashedAt", 0L)
             .anyOf("id", messageIds.toLongArray())
             .findAll()
@@ -167,7 +179,7 @@ open class MessageRepositoryImpl @Inject constructor(
 
     override fun getUnreadCount() =
         Realm.getDefaultInstance().use { realm ->
-            realm.refresh()
+            realm.refreshIfBackground()
             realm.where(Conversation::class.java)
                 .equalTo("archived", false)
                 .equalTo("blocked", false)
@@ -255,7 +267,7 @@ open class MessageRepositoryImpl @Inject constructor(
 
     override fun getUnreadUnseenMessages(threadId: Long): RealmResults<Message> =
         Realm.getDefaultInstance()
-            .also { it.refresh() }
+            .also { it.refreshIfBackground() }
             .where(Message::class.java).equalTo("trashedAt", 0L)
             .equalTo("seen", false)
             .equalTo("read", false)
@@ -347,63 +359,66 @@ open class MessageRepositoryImpl @Inject constructor(
             }
         }
 
-    override fun markSeen(threadIds: Collection<Long>) =
+    override fun markSeen(threadIds: Collection<Long>): Int {
+        if (threadIds.isEmpty()) return 0
+        var hadUnseen = false
         Realm.getDefaultInstance().use { realm ->
-            realm.where(Message::class.java).equalTo("trashedAt", 0L)
+            val messages = realm.where(Message::class.java).equalTo("trashedAt", 0L)
                 .anyOf("threadId", threadIds.toLongArray())
                 .equalTo("seen", false)
                 .findAll()
-                .let { messages ->
-                    realm.executeTransaction {
-                        messages.forEach { it.seen = true }
-                    }
+            if (messages.isNotEmpty()) {
+                hadUnseen = true
+                realm.executeTransaction {
+                    messages.forEach { it.seen = true }
                 }
-        }.run {
-            telephonyMarkSeenRead(true, null, threadIds)
+            }
         }
+        return if (hadUnseen) telephonyMarkSeenRead(true, null, threadIds) else 0
+    }
 
-    override fun markRead(threadIds: Collection<Long>) =
-        threadIds.takeIf { it.isNotEmpty() }
-            ?.let {
-                Realm.getDefaultInstance()?.use { realm ->
-                    realm.where(Message::class.java).equalTo("trashedAt", 0L)
-                        .anyOf("threadId", threadIds.toLongArray())
-                        .beginGroup()
-                        .equalTo("read", false)
-                        .or()
-                        .equalTo("seen", false)
-                        .endGroup()
-                        .findAll()
-                        .let { messages ->
-                            realm.executeTransaction {
-                                messages.forEach { it.seen = true; it.read = true }
-                                dev.texto.privacy.TrashStore.refresh(realm, threadIds)
-                            }
-                        }
-                }.run {
-                    telephonyMarkSeenRead(seen = true, read = true, threadIds = threadIds)
+    override fun markRead(threadIds: Collection<Long>): Int {
+        if (threadIds.isEmpty()) return 0
+        var hadUnread = false
+        Realm.getDefaultInstance().use { realm ->
+            val messages = realm.where(Message::class.java).equalTo("trashedAt", 0L)
+                .anyOf("threadId", threadIds.toLongArray())
+                .beginGroup()
+                .equalTo("read", false)
+                .or()
+                .equalTo("seen", false)
+                .endGroup()
+                .findAll()
+            if (messages.isNotEmpty()) {
+                hadUnread = true
+                realm.executeTransaction {
+                    messages.forEach { it.seen = true; it.read = true }
+                    dev.texto.privacy.TrashStore.refresh(realm, threadIds)
                 }
             }
-            ?: 0
+        }
+        return if (hadUnread) telephonyMarkSeenRead(seen = true, read = true, threadIds = threadIds) else 0
+    }
 
-    override fun markUnread(threadIds: Collection<Long>) =
-        threadIds.takeIf { it.isNotEmpty() }
-            ?.let {
-                Realm.getDefaultInstance()?.use { realm ->
-                    val conversations = realm.where(Conversation::class.java)
-                        .anyOf("id", threadIds.toLongArray())
-                        .equalTo("lastMessage.read", true)
-                        .findAll()
+    override fun markUnread(threadIds: Collection<Long>): Int {
+        if (threadIds.isEmpty()) return 0
+        var hadRead = false
+        Realm.getDefaultInstance().use { realm ->
+            val conversations = realm.where(Conversation::class.java)
+                .anyOf("id", threadIds.toLongArray())
+                .equalTo("lastMessage.read", true)
+                .findAll()
 
-                    realm.executeTransaction {
-                        conversations.forEach { it.lastMessage?.read = false }
-                        dev.texto.privacy.TrashStore.refresh(realm, threadIds)
-                    }
-                }.run {
-                    telephonyMarkSeenRead(null, false, threadIds)
+            if (conversations.isNotEmpty()) {
+                hadRead = true
+                realm.executeTransaction {
+                    conversations.forEach { it.lastMessage?.read = false }
+                    dev.texto.privacy.TrashStore.refresh(realm, threadIds)
                 }
             }
-            ?: 0
+        }
+        return if (hadRead) telephonyMarkSeenRead(null, false, threadIds) else 0
+    }
 
     private fun syncProviderMessage(uri: Uri, sendAsGroup: Boolean): Message? {
         // if uri doesn't have valid type
@@ -710,13 +725,16 @@ open class MessageRepositoryImpl @Inject constructor(
     override fun insertReceivedSms(subId: Int, address: String, body: String, sentTime: Long)
     : Message {
         val threadId = TelephonyCompat.getOrCreateThreadId(context, address)
+        val isActiveThread = (activeConversationManager.getActiveConversation() == threadId)
 
         // insert the message to the native content provider
         val values = contentValuesOf(
             Sms.ADDRESS to address,
             Sms.BODY to body,
             Sms.DATE_SENT to sentTime,
-            Sms.THREAD_ID to threadId
+            Sms.THREAD_ID to threadId,
+            Sms.READ to if (isActiveThread) 1 else 0,
+            Sms.SEEN to if (isActiveThread) 1 else 0
         )
 
         if (prefs.canUseSubId.get())
@@ -741,7 +759,8 @@ open class MessageRepositoryImpl @Inject constructor(
             contentId = providerContentId
             boxId = Sms.MESSAGE_TYPE_INBOX
             type = TYPE_SMS
-            read = (activeConversationManager.getActiveConversation() == threadId)
+            read = isActiveThread
+            seen = isActiveThread
         }
 
         Realm.getDefaultInstance().use { realm ->

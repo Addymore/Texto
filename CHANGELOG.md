@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.3 — 11 December 2026
+
+- Fixed conversation screen freezing when a new SMS notification arrives while reading an existing thread (resolved cross-thread managed `RealmObject` access in `ComposeViewModel`, root `LayoutTransition` + `ConstraintSet` layout thrashing in `ComposeActivity`, and `onResume`/`onPause` active-conversation tracking asymmetry).
+- Eliminated main-thread UI stalls by caching `TextoPolicy` rules and country ISO lookups (avoiding per-frame `TelephonyManager` Binder IPC and `SharedPreferences` allocations), caching `SpeechRecognizer` availability, and skipping synchronous `Realm.refresh()` on the UI thread.
+- Prevented re-entrant `RecyclerView` adapter observer mutations and inbox scroll jumps on incoming messages, avoided fixed-size layout suppression on the collapsible inbox list, and skipped redundant `markRead` Realm/ContentProvider writes when threads are already read.
+- Closed background Realm instances cleanly across notification, shortcut, and incoming SMS/MMS workers and rate-limited dynamic shortcut refreshes to keep incoming message notifications fast and memory-lean.
+
 ## 1.8.2 — 26 November 2026
 
 - Always return to normal messages (Inbox) when leaving Texto from Archive or Locked messages.

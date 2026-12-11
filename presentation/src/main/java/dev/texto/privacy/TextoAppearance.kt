@@ -173,8 +173,8 @@ object TextoAppearance {
             view.setPaddingRelative((20*d).toInt(), vPad, (20*d).toInt(), vPad)
         }
     }
-    fun smooth(list: RecyclerView) {
-        list.setHasFixedSize(true); list.setItemViewCacheSize(24)
+    fun smooth(list: RecyclerView, fixedSize: Boolean = false) {
+        list.setHasFixedSize(fixedSize); list.setItemViewCacheSize(24)
         list.recycledViewPool.setMaxRecycledViews(0, 24)
         (list.layoutManager as? LinearLayoutManager)?.apply {
             isItemPrefetchEnabled = true

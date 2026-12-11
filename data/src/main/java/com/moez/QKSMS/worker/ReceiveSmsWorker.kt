@@ -59,7 +59,7 @@ class ReceiveSmsWorker(appContext: Context, workerParams: WorkerParameters)
             return Result.failure(inputData)
         }
 
-        val message = messageRepo.getMessage(messageId) ?: return Result.failure(inputData)
+        val message = messageRepo.getUnmanagedMessage(messageId) ?: return Result.failure(inputData)
 
         val textoPolicy = dev.texto.privacy.TextoPolicy(applicationContext)
         val textoRules = listOf(textoPolicy.decision(message.address, message.getText())) +
@@ -126,14 +126,13 @@ class ReceiveSmsWorker(appContext: Context, workerParams: WorkerParameters)
             conversationRepo.markUnarchived(listOf(conversation.id))
         }
 
-        // update/create notification
+        // update/create notification (also ensures the conversation's dynamic shortcut is pushed)
         Timber.v("update/create notification")
         notificationManager.update(conversation.id)
 
         // update shortcuts
         Timber.v("update shortcuts")
         shortcutManager.updateShortcuts()
-        shortcutManager.getOrCreateShortcut(conversation.id)
 
         // update the badge and widget
         Timber.v("update badge and widget")

@@ -185,56 +185,46 @@ class MainViewModel @Inject constructor(
             .autoDisposable(view.scope())
             .subscribe()
 
-        // If the default SMS state changes, reflect it in the State
+        // Reflect permission state changes on resume in a single background check
+        data class PermissionSnapshot(
+            val defaultSms: Boolean,
+            val smsPermission: Boolean,
+            val contactPermission: Boolean,
+            val notificationPermission: Boolean
+        ) {
+            val hasCorePermissions: Boolean
+                get() = defaultSms && smsPermission && contactPermission
+        }
+        var hadCorePermissions: Boolean? = null
         view.activityResumedIntent
             .filter { resumed -> resumed }
             .observeOn(Schedulers.io())
-            .map { permissionManager.isDefaultSms() }
+            .map {
+                PermissionSnapshot(
+                    defaultSms = permissionManager.isDefaultSms(),
+                    smsPermission = permissionManager.hasReadSms(),
+                    contactPermission = permissionManager.hasContacts(),
+                    notificationPermission = permissionManager.hasNotifications()
+                )
+            }
             .distinctUntilChanged()
-            .doOnNext { defaultSms -> newState { copy(defaultSms = defaultSms) } }
+            .doOnNext { snapshot ->
+                newState {
+                    copy(
+                        defaultSms = snapshot.defaultSms,
+                        smsPermission = snapshot.smsPermission,
+                        contactPermission = snapshot.contactPermission,
+                        notificationPermission = snapshot.notificationPermission
+                    )
+                }
+                val previousCore = hadCorePermissions
+                hadCorePermissions = snapshot.hasCorePermissions
+                if (previousCore == false && snapshot.hasCorePermissions) {
+                    syncMessages.execute(Unit)
+                }
+            }
             .autoDisposable(view.scope())
             .subscribe()
-
-        // If the SMS Permission state changes, reflect it in the State
-        view.activityResumedIntent
-            .filter { resumed -> resumed }
-            .observeOn(Schedulers.io())
-            .map { permissionManager.hasReadSms() }
-            .distinctUntilChanged()
-            .doOnNext { smsPermission -> newState { copy(smsPermission = smsPermission) } }
-            .autoDisposable(view.scope())
-            .subscribe()
-
-        // If the Contacts Permission state changes, reflect it in the State
-        view.activityResumedIntent
-            .filter { resumed -> resumed }
-            .observeOn(Schedulers.io())
-            .map { permissionManager.hasContacts() }
-            .distinctUntilChanged()
-            .doOnNext { contactPermission -> newState { copy(contactPermission = contactPermission) } }
-            .autoDisposable(view.scope())
-            .subscribe()
-
-        // If the Notifications Permission state changes, reflect it in the State
-        view.activityResumedIntent
-            .filter { resumed -> resumed }
-            .observeOn(Schedulers.io())
-            .map { permissionManager.hasNotifications() }
-            .distinctUntilChanged()
-            .doOnNext { notificationPermission -> newState { copy(notificationPermission = notificationPermission) } }
-            .autoDisposable(view.scope())
-            .subscribe()
-
-        // If we go from not having all SMS permissions to having them, sync messages
-        view.activityResumedIntent
-            .filter { resumed -> resumed }
-            .observeOn(Schedulers.io())
-            .map { permissionManager.isDefaultSms() && permissionManager.hasReadSms() && permissionManager.hasContacts() }
-            .distinctUntilChanged()
-            .skip(1)
-            .filter { hasAllPermissions -> hasAllPermissions }
-            .autoDisposable(view.scope())
-            .subscribe { syncMessages.execute(Unit) }
 
         // Launch screen from intent
         view.onNewIntentIntent

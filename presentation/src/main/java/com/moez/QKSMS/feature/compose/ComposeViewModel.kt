@@ -220,12 +220,12 @@ class ComposeViewModel @Inject constructor(
 
         // update recipient count whenever conversation changes
         disposables += conversation
-            .observeOn(Schedulers.io())
+            .observeOn(AndroidSchedulers.mainThread())
+            .map { conversation -> if (conversation.isValid) conversation.recipients.size else 0 }
             .distinctUntilChanged()
-            .doOnNext { conversation ->
-                newState { copy (recipientCount = conversation.recipients.size) }
+            .subscribe { count ->
+                newState { copy(recipientCount = count) }
             }
-            .subscribe()
 
         // When the conversation changes, mark read, and update the recipientId and the messages for the adapter
         disposables += conversation
@@ -430,8 +430,8 @@ class ComposeViewModel @Inject constructor(
         // share the message text contents
         view.optionsItemIntent
             .filter { it == R.id.share }
+            .withLatestFrom(view.messagesSelectedIntent) { _, messageIds -> messageIds.toList() }
             .observeOn(Schedulers.io())
-            .withLatestFrom(view.messagesSelectedIntent) { _, messageIds -> messageIds }
             .mapNotNull { messageIds ->
                 val filename = "$SAVED_MESSAGE_TEXT_FILE_PREFIX${
                     SimpleDateFormat(
@@ -448,7 +448,7 @@ class ComposeViewModel @Inject constructor(
                         filename,
                         mimeType,
                         messageIds
-                            .mapNotNull(messageRepo::getMessage)
+                            .mapNotNull(messageRepo::getUnmanagedMessage)
                             .sortedBy { it.date }
                             .getText()
                             .toByteArray()
@@ -621,11 +621,14 @@ class ComposeViewModel @Inject constructor(
 
         // toggle the group sending mode and update the conversation saved value
         view.sendAsGroupIntent
-            .withLatestFrom(state) { _, state -> !state.sendAsGroup }
-            .doOnNext { newSendAsGroup -> newState { copy(sendAsGroup = newSendAsGroup) } }
+            .withLatestFrom(state, conversation) { _, state, conversation ->
+                Pair(!state.sendAsGroup, conversation.takeIf { it.isValid }?.id ?: 0L)
+            }
+            .filter { (_, conversationId) -> conversationId != 0L }
+            .doOnNext { (newSendAsGroup, _) -> newState { copy(sendAsGroup = newSendAsGroup) } }
             .observeOn(Schedulers.io())
-            .withLatestFrom(conversation) { newSendAsGroup, conversation ->
-                conversationRepo.updateSendAsGroup(conversation.id, newSendAsGroup)
+            .doOnNext { (newSendAsGroup, conversationId) ->
+                conversationRepo.updateSendAsGroup(conversationId, newSendAsGroup)
             }
             .autoDisposable(view.scope())
             .subscribe()
@@ -888,12 +891,14 @@ class ComposeViewModel @Inject constructor(
 
         // Contact was selected for attachment
         view.contactSelectedIntent
-                .subscribeOn(Schedulers.io())
+                .observeOn(Schedulers.io())
+                .map { uri -> Attachment(context, uri = uri) }
+                .observeOn(AndroidSchedulers.mainThread())
                 .autoDisposable(view.scope())
                 .subscribe(
-                    {
+                    { attachment ->
                         newState {
-                            copy(attachments = attachments + Attachment(context, uri = it))
+                            copy(attachments = attachments + attachment)
                         }
                     }
                 ) { error ->
@@ -1172,22 +1177,40 @@ class ComposeViewModel @Inject constructor(
             }
 
         // Send a message when the send button is clicked, and disable editing mode if it's enabled
+        data class SendSnapshot(
+            val body: String,
+            val state: ComposeState,
+            val conversationId: Long,
+            val addresses: List<String>
+        )
         view.sendIntent
-            .observeOn(Schedulers.io())
+            .observeOn(AndroidSchedulers.mainThread())
             .withLatestFrom(
                 view.textChangedIntent,
                 state,
                 conversation,
                 selectedChips
             ) { _, body, state, conversation, chips ->
+                val validConversation = conversation.takeIf { it.isValid }
+                val conversationId = validConversation?.id ?: 0L
+                val resolvedAddresses = if (validConversation != null && validConversation.recipients.isNotEmpty()) {
+                    validConversation.recipients.map { it.address }
+                } else {
+                    chips.map { chip -> chip.address }
+                }
+                SendSnapshot(body.toString(), state, conversationId, resolvedAddresses)
+            }
+            .observeOn(Schedulers.io())
+            .map { snapshot ->
+                val state = snapshot.state
                 if (!permissionManager.isDefaultSms()) {
                     view.requestDefaultSms()
-                    return@withLatestFrom false
+                    return@map false
                 }
 
                 if (!permissionManager.hasSendSms()) {
                     view.requestSmsPermission()
-                    return@withLatestFrom false
+                    return@map false
                 }
 
                 val delay = when (prefs.sendDelay.get()) {
@@ -1199,15 +1222,12 @@ class ComposeViewModel @Inject constructor(
 
                 if ((delay != 0 || state.scheduled != 0L) && !permissionManager.hasExactAlarms()) {
                     externalNavigator.showExactAlarmsSettings()
-                    return@withLatestFrom false
+                    return@map false
                 }
 
                 val subId = state.subscription?.subscriptionId ?: -1
-                val conversationId = (conversation.id)
-                val addresses = when (conversation.recipients.isNotEmpty()) {
-                    true -> conversation.recipients.map { it.address }
-                    false -> chips.map { chip -> chip.address }
-                }
+                val conversationId = snapshot.conversationId
+                val addresses = snapshot.addresses
                 val sendAsGroup = ((addresses.size > 1) && state.sendAsGroup)
 
                 var scheduled = false
@@ -1221,14 +1241,14 @@ class ComposeViewModel @Inject constructor(
                                 subId,
                                 addresses,
                                 sendAsGroup,
-                                body.toString(),
+                                snapshot.body,
                                 state.attachments.map { it.uri },
                                 conversationId
-                        )
-                    ).also {
-                        newState { copy(scheduled = 0) }
-                        showScheduledToast = true
-                    }
+                            )
+                        ).also {
+                            newState { copy(scheduled = 0) }
+                            showScheduledToast = true
+                        }
 
                         scheduled = true
                     }
@@ -1236,8 +1256,15 @@ class ComposeViewModel @Inject constructor(
                     // send message
                     else -> {
                         sendNewMessage.execute(
-                            SendNewMessage.Params(subId, 0, addresses, body.toString(),
-                                sendAsGroup, state.attachments.toList(), delay)
+                            SendNewMessage.Params(
+                                subId,
+                                0,
+                                addresses,
+                                snapshot.body,
+                                sendAsGroup,
+                                state.attachments.toList(),
+                                delay
+                            )
                         )
                     }
                 }

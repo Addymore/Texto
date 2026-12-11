@@ -29,6 +29,7 @@ import android.graphics.Color
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -138,17 +139,43 @@ class NotificationManagerImpl @Inject constructor(
             return
         }
 
-        val messages = messageRepo.getUnreadUnseenMessages(threadId)
+        io.realm.Realm.getDefaultInstance().use { realm ->
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                realm.refresh()
+            }
 
-        // If there are no messages to be displayed, make sure that the notification is dismissed
-        if (messages.isEmpty()) {
-            notificationManager.cancel(threadId.toInt())
-            notificationManager.cancel(threadId.toInt() + 100000)
-            return
+            val messages = realm.where(dev.octoshrimpy.quik.model.Message::class.java)
+                .equalTo("trashedAt", 0L)
+                .equalTo("seen", false)
+                .equalTo("read", false)
+                .equalTo("threadId", threadId)
+                .sort("date")
+                .findAll()
+
+            // If there are no messages to be displayed, make sure that the notification is dismissed
+            if (messages.isEmpty()) {
+                notificationManager.cancel(threadId.toInt())
+                notificationManager.cancel(threadId.toInt() + 100000)
+                return
+            }
+
+            val conversation = realm.where(dev.octoshrimpy.quik.model.Conversation::class.java)
+                .equalTo("id", threadId)
+                .findFirst() ?: return
+            val policy = dev.texto.privacy.TextoPolicy(context)
+            if (conversation.recipients.any { policy.decision(it.address).let { d -> d.archived || d.blocked } }) {
+                cancel(threadId.toInt())
+                return
+            }
+            updateWithRealmData(threadId, conversation, messages)
         }
+    }
 
-        val conversation = conversationRepo.getConversation(threadId) ?: return
-        if (conversation.recipients.any { dev.texto.privacy.TextoPolicy(context).decision(it.address).let { it.archived || it.blocked } }) { cancel(threadId.toInt()); return }
+    private fun updateWithRealmData(
+        threadId: Long,
+        conversation: dev.octoshrimpy.quik.model.Conversation,
+        messages: List<dev.octoshrimpy.quik.model.Message>
+    ) {
         val lastRecipient = conversation.lastMessage?.let { lastMessage ->
             conversation.recipients.find { recipient ->
                 phoneNumberUtils.compare(recipient.address, lastMessage.address)

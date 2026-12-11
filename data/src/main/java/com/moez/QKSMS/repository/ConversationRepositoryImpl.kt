@@ -20,6 +20,7 @@ package dev.octoshrimpy.quik.repository
 
 import android.content.ContentUris
 import android.content.Context
+import android.os.Looper
 import dev.octoshrimpy.quik.compat.TelephonyCompat
 import dev.octoshrimpy.quik.extensions.anyOf
 import dev.octoshrimpy.quik.extensions.asObservable
@@ -53,6 +54,12 @@ class ConversationRepositoryImpl @Inject constructor(
     private val cursorToRecipient: CursorToRecipient,
     private val phoneNumberUtils: PhoneNumberUtils
 ) : ConversationRepository {
+    private fun Realm.refreshIfBackground() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            refresh()
+        }
+    }
+
     private fun getConversationsBase(
         realm: Realm,
         unreadAtTop: Boolean,
@@ -97,36 +104,34 @@ class ConversationRepositoryImpl @Inject constructor(
 
     override fun getTopConversations() =
         Realm.getDefaultInstance().use { realm ->
-            realm.where(Conversation::class.java).isNotNull("lastMessage")
+            val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
+            val top = realm.where(Conversation::class.java)
                 .notEqualTo("id", 0L)
                 .isNotNull("lastMessage")
                 .beginGroup()
                 .equalTo("pinned", true)
                 .or()
-                .greaterThan(
-                    "lastMessage.date",
-                    System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
-                )
+                .greaterThan("lastMessage.date", cutoff)
                 .endGroup()
                 .equalTo("archived", false)
                 .equalTo("blocked", false)
-            .equalTo("textoLocked", false)
+                .equalTo("textoLocked", false)
                 .isNotEmpty("recipients")
                 .findAll()
                 .let(realm::copyFromRealm)
-                .sortedWith(compareByDescending<Conversation> {
-                        conversation -> conversation.pinned
-                }
-                    .thenByDescending { conversation ->
-                        realm.where(Message::class.java).equalTo("trashedAt", 0L)
-                            .equalTo("threadId", conversation.id)
-                            .greaterThan(
-                                "date",
-                                System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
-                            )
-                            .count()
-                    }
-                )
+
+            val recentCounts = top.associate { conversation ->
+                conversation.id to realm.where(Message::class.java)
+                    .equalTo("trashedAt", 0L)
+                    .equalTo("threadId", conversation.id)
+                    .greaterThan("date", cutoff)
+                    .count()
+            }
+
+            top.sortedWith(
+                compareByDescending<Conversation> { it.pinned }
+                    .thenByDescending { recentCounts[it.id] ?: 0L }
+            )
         }
 
     override fun setConversationName(id: Long, name: String) =
@@ -207,7 +212,7 @@ class ConversationRepositoryImpl @Inject constructor(
     override fun getConversation(threadId: Long) =
         tryOrNull(true) {
             Realm.getDefaultInstance()
-                .apply { refresh() }
+                .apply { refreshIfBackground() }
                 .where(Conversation::class.java)
                 .equalTo("id", threadId)
                 .findFirst()
@@ -215,7 +220,7 @@ class ConversationRepositoryImpl @Inject constructor(
 
     override fun updateSendAsGroup(threadId: Long, sendAsGroup: Boolean) =
         Realm.getDefaultInstance().use { realm ->
-            realm.refresh()
+            realm.refreshIfBackground()
 
             realm.where(Conversation::class.java)
                 .equalTo("id", threadId)
@@ -262,7 +267,7 @@ class ConversationRepositoryImpl @Inject constructor(
 
     override fun getConversationAndLastSenderContactName(threadId: Long): Pair<Conversation?, String?>? =
         Realm.getDefaultInstance()
-            .apply { refresh() }
+            .apply { refreshIfBackground() }
             .where(Conversation::class.java)
             .equalTo("id", threadId)
             .findFirst()
@@ -328,7 +333,7 @@ class ConversationRepositoryImpl @Inject constructor(
 
     override fun getConversation(recipients: Collection<String>): Conversation? =
         Realm.getDefaultInstance().use { realm ->
-            realm.refresh()
+            realm.refreshIfBackground()
             realm.where(Conversation::class.java)
                 .findAll()
                 .filter { conversation -> conversation.recipients.size == recipients.size }
@@ -356,46 +361,70 @@ class ConversationRepositoryImpl @Inject constructor(
 
     override fun saveDraft(threadId: Long, draft: String) =
         Realm.getDefaultInstance().use { realm ->
-            realm.refresh()
+            realm.refreshIfBackground()
 
             val conversation = realm.where(Conversation::class.java)
                 .equalTo("id", threadId)
                 .findFirst()
 
-            realm.executeTransaction {
-                conversation?.takeIf { it.isValid }?.draft = draft
-                conversation?.takeIf { it.isValid }?.draftDate = System.currentTimeMillis()
+            if (conversation != null && conversation.isValid && conversation.draft != draft) {
+                realm.executeTransaction {
+                    if (conversation.isValid) {
+                        conversation.draft = draft
+                        conversation.draftDate = System.currentTimeMillis()
+                    }
+                }
             }
         }
 
     override fun updateConversations(threadIds: Collection<Long>) =
         Realm.getDefaultInstance().use { realm ->
-            realm.refresh()
+            realm.refreshIfBackground()
 
-            realm.where(Conversation::class.java)
+            val policy = dev.texto.privacy.TextoPolicy(context)
+            data class PendingConversationUpdate(
+                val conversation: Conversation,
+                val message: Message?,
+                val locked: Boolean,
+                val archived: Boolean,
+                val blocked: Boolean
+            )
+
+            val updates = realm.where(Conversation::class.java)
                 .anyOf("id", threadIds.toLongArray())
                 .findAll()
-                ?.map { conversation ->
-                    Pair(
-                        conversation,
-                        realm.where(Message::class.java).equalTo("trashedAt", 0L)
-                            .equalTo("threadId", conversation.id)
-                            .sort("date", Sort.DESCENDING)
-                            .findFirst()
+                .map { conversation ->
+                    val message = realm.where(Message::class.java)
+                        .equalTo("trashedAt", 0L)
+                        .equalTo("threadId", conversation.id)
+                        .sort("date", Sort.DESCENDING)
+                        .findFirst()
+                    val bodyText = message?.getText().orEmpty()
+                    val rules = conversation.recipients.map { policy.decision(it.address, bodyText) }
+                    PendingConversationUpdate(
+                        conversation = conversation,
+                        message = message,
+                        locked = rules.any { it.locked },
+                        archived = rules.any { it.archived },
+                        blocked = rules.any { it.blocked }
                     )
                 }
-                ?.let { conversationAndMessages ->
-                    realm.executeTransaction {
-                        conversationAndMessages.forEach { (conversation, message) ->
-                            conversation.lastMessage = message
-                            dev.texto.privacy.TrashStore.refresh(realm, listOf(conversation.id))
-                            val rules = conversation.recipients.map { dev.texto.privacy.TextoPolicy(context).decision(it.address, message?.getText().orEmpty()) }
-                            conversation.textoLocked = rules.any { it.locked }
-                            if (rules.any { it.archived }) conversation.archived = true
-                            if (rules.any { it.blocked }) { conversation.blocked = true; conversation.blockReason = "Texto spam rule" }
+
+            if (updates.isNotEmpty()) {
+                realm.executeTransaction {
+                    updates.forEach { update ->
+                        val conversation = update.conversation
+                        conversation.lastMessage = update.message
+                        dev.texto.privacy.TrashStore.refresh(realm, listOf(conversation.id))
+                        conversation.textoLocked = update.locked
+                        if (update.archived) conversation.archived = true
+                        if (update.blocked) {
+                            conversation.blocked = true
+                            conversation.blockReason = "Texto spam rule"
                         }
                     }
                 }
+            }
 
             Unit
         }

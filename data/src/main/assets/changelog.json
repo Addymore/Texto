@@ -1,5 +1,19 @@
 [
   {
+    "versionCode": 2347,
+    "versionName": "1.8.3",
+    "added": [],
+    "improved": [
+      "Cached privacy policy snapshots, country ISO lookups, and speech-to-text checks to eliminate main-thread Binder IPC during scrolling and typing.",
+      "Streamlined incoming SMS/MMS background workers, dynamic shortcut updates, and Realm write lock duration for smoother 120 Hz scrolling."
+    ],
+    "fixed": [
+      "Fixed app freeze when receiving a new SMS notification while reading an older conversation.",
+      "Fixed cross-thread Realm access in ComposeViewModel, root LayoutTransition layout stalls, and re-entrant RecyclerView observer updates."
+    ],
+    "removed": []
+  },
+  {
     "versionCode": 2346,
     "versionName": "1.8.2",
     "added": [

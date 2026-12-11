@@ -103,7 +103,11 @@ class QkReplyActivity : QkThemedActivity(), QkReplyView {
         binding.messages.adapter = adapter
         binding.messages.adapter?.autoScrollToStart(binding.messages)
         binding.messages.adapter?.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
-            override fun onChanged() = binding.messages.scrollToPosition(adapter.itemCount - 1)
+            override fun onChanged() {
+                if (adapter.itemCount > 0) {
+                    binding.messages.scrollToPosition(adapter.itemCount - 1)
+                }
+            }
         })
 
         binding.message.setOnTouchListener(object : OnTouchListener {
