@@ -111,6 +111,8 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
     private var guardedPolicyRevision: Int = -1
     private var showingNoValidRecipients: Boolean = false
     private var attachRotated: Boolean? = null
+    private var inAppBanner: dev.texto.privacy.InAppMessageBanner.Controller? = null
+    private var jumpToBottomPill: dev.texto.privacy.JumpToBottomPill? = null
     private lateinit var binding: ComposeActivityBinding
 
     override val activityVisibleIntent: Subject<Boolean> = PublishSubject.create()
@@ -240,6 +242,37 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
             binding.messageList.adapter = messageAdapter
             dev.texto.privacy.TextoAppearance.smooth(binding.messageList, fixedSize = true)
             dev.texto.privacy.TextoAppearance.refreshRate(this)
+
+            jumpToBottomPill = dev.texto.privacy.JumpToBottomPill(
+                activity = this,
+                root = binding.contentView,
+                recyclerView = binding.messageList,
+                adapter = messageAdapter
+            )
+
+            inAppBanner = dev.texto.privacy.InAppMessageBanner.Controller(
+                activity = this,
+                root = binding.contentView,
+                belowViewId = R.id.toolbar,
+                onOpenThread = { targetThreadId ->
+                    if (targetThreadId > 0L && targetThreadId != textoThreadId) {
+                        startActivity(
+                            Intent(this, ComposeActivity::class.java)
+                                .putExtra("threadId", targetThreadId)
+                        )
+                        finish()
+                    }
+                }
+            )
+
+            dev.texto.privacy.InAppMessageBanner.events
+                .observeOn(AndroidSchedulers.mainThread())
+                .autoDisposable(scope())
+                .subscribe { event ->
+                    if (!isFinishing && event.threadId > 0L && event.threadId != textoThreadId) {
+                        inAppBanner?.show(event)
+                    }
+                }
 
             binding.messageAttachments.adapter = composeAttachmentAdapter
 
@@ -432,11 +465,14 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
     }
 
     override fun onPause() {
+        inAppBanner?.hide(immediate = true)
         super.onPause()
         activityVisibleIntent.onNext(false)
     }
 
     override fun onDestroy() {
+        inAppBanner?.dispose()
+        jumpToBottomPill?.dispose()
         super.onDestroy()
 
         // stop any playing audio
@@ -515,6 +551,7 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
 
         binding.messageList.setVisible(!state.editingMode || state.sendAsGroup || state.selectedChips.size == 1)
         messageAdapter.data = state.messages
+        jumpToBottomPill?.onThreadBound(state.threadId.takeIf { it > 0L } ?: state.messages?.second)
         messageAdapter.highlight = state.searchSelectionId
 
         binding.scheduledGroup.isVisible = state.scheduled != 0L

@@ -178,6 +178,7 @@ class ThemesActivity : QkThemedActivity() {
         }
         toggle("Prefer highest display refresh rate","high_refresh",true)
         toggle("Reduce motion","reduce_motion",false)
+        toggle("Quiet in-app banner while reading","in_app_quiet_banner",true)
         label("Changes apply to public and private conversations. Your phone controls the available refresh rate.",13f)
         row("Fonts, scheduled dark mode & more","") { startActivity(Intent(this,dev.octoshrimpy.quik.feature.settings.SettingsActivity::class.java)) }
         label("OEM-inspired presets · optional",22f)
@@ -199,7 +200,7 @@ class ThemesActivity : QkThemedActivity() {
                 .setNegativeButton("Cancel",null).setPositiveButton("Reset") { _,_ ->
                     ArtworkCrop.clearSaved(this,"background_image"); ArtworkCrop.clearSaved(this,"header_image")
                     val edit=appearance.edit()
-                    listOf("sent_color","received_color","message_font","message_line_height","border_width","gradient_direction","bottom_bar_visible","bottom_bar_items","skin_preset","oem_layout","before_oem_preset","card_shape","card_finish","density","preview_lines","unread_style","list_avatars","message_counts","bubbles","high_refresh","reduce_motion","dynamic_colors","card_size","inbox_title","inbox_motto","background_image","header_image").forEach { edit.remove(it) }; edit.apply()
+                    listOf("sent_color","received_color","message_font","message_line_height","border_width","gradient_direction","bottom_bar_visible","bottom_bar_items","skin_preset","oem_layout","before_oem_preset","card_shape","card_finish","density","preview_lines","unread_style","list_avatars","message_counts","bubbles","high_refresh","reduce_motion","in_app_quiet_banner","dynamic_colors","card_size","inbox_title","inbox_motto","background_image","header_image").forEach { edit.remove(it) }; edit.apply()
                     prefs.theme().set(0xFF375BCD.toInt()); prefs.autoColor.set(false); prefs.black.set(false); prefs.textSize.set(1)
                     nightModeManager.updateNightMode(0); render()
                 }.show()

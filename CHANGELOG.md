@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.4 — 11 December 2026
+
+- Added a non-intrusive, theme-aware **Quiet In-App Banner** in conversations (`InAppMessageBanner`, configurable under *Themes → Messages & motion*): incoming messages from other threads appear as a compact top card pill (with one-tap view or OTP copy) instead of interrupting your reading flow with full heads-up overlays or `QkReply` popups.
+- Added **Async Precomputed Text & Span Caching** (`PrecomputedTextCompat` native glyph warmup + 256-entry thread-safe `LruCache` in `MessagesAdapter`) so URL/phone Linkify and long SMS layouts run off the UI thread for locked 120 Hz scrolling.
+- Added a floating **Jump-to-Bottom Pill** (`JumpToBottomPill`) in conversations that preserves your scroll position when reading older messages and morphs into an accent *"New message ↓"* badge when new messages arrive below.
+- Added 100% offline **One-Tap OTP / Verification Code Copy** (`OtpDetector` + `CopyOtpReceiver`) on notifications, on the quiet in-app banner, and as an inline *"Copy \<code\>"* chip inside incoming message bubbles.
+
 ## 1.8.3 — 11 December 2026
 
 - Fixed conversation screen freezing when a new SMS notification arrives while reading an existing thread (resolved cross-thread managed `RealmObject` access in `ComposeViewModel`, root `LayoutTransition` + `ConstraintSet` layout thrashing in `ComposeActivity`, and `onResume`/`onPause` active-conversation tracking asymmetry).

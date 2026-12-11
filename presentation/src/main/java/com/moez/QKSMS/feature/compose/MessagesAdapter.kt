@@ -20,7 +20,10 @@ package dev.octoshrimpy.quik.feature.compose
 
 import android.animation.ObjectAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.text.Layout
 import android.text.Spannable
@@ -31,18 +34,26 @@ import android.text.style.ClickableSpan
 import android.text.style.StyleSpan
 import android.text.style.URLSpan
 import android.text.util.Linkify
+import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.net.toUri
+import androidx.core.text.PrecomputedTextCompat
+import androidx.core.widget.TextViewCompat
 import com.jakewharton.rxbinding2.view.clicks
 import com.moez.QKSMS.common.QkMediaPlayer
 import dev.octoshrimpy.quik.R
 import dev.octoshrimpy.quik.common.base.QkRealmAdapter
 import dev.octoshrimpy.quik.common.base.QkViewHolder
+import dev.octoshrimpy.quik.common.util.ClipboardUtils
 import dev.octoshrimpy.quik.common.util.Colors
 import dev.octoshrimpy.quik.common.util.DateFormatter
 import dev.octoshrimpy.quik.common.util.TextViewStyler
@@ -67,7 +78,10 @@ import dev.octoshrimpy.quik.databinding.MessageListItemInBinding
 import dev.octoshrimpy.quik.databinding.MessageListItemOutBinding
 import dev.octoshrimpy.quik.util.PhoneNumberUtils
 import dev.octoshrimpy.quik.util.Preferences
+import io.reactivex.android.schedulers.AndroidSchedulers
+import io.reactivex.disposables.CompositeDisposable
 import io.reactivex.disposables.Disposable
+import io.reactivex.schedulers.Schedulers
 import io.reactivex.subjects.PublishSubject
 import io.reactivex.subjects.Subject
 import io.realm.RealmResults
@@ -113,10 +127,18 @@ class MessagesAdapter @Inject constructor(
         set(value) {
             if (field === value) return
 
+            val previousThreadId = field?.first?.takeIf { it.isValid }?.id
+            val nextThreadId = value?.first?.takeIf { it.isValid }?.id
+            detachPrewarmListener()
             field = value
             contactCache.clear()
+            if (previousThreadId != nextThreadId) {
+                prewarmDisposables.clear()
+                synchronized(bodyCache) { bodyCache.evictAll() }
+            }
 
             updateData(value?.second)
+            value?.second?.let(::attachAndPrewarm)
         }
 
     /**
@@ -127,12 +149,185 @@ class MessagesAdapter @Inject constructor(
 
     private val contactCache = ContactCache()
     private val expanded = HashMap<Long, Boolean>()
-    private data class LinkedBody(val text: String, val linkMode: Int, val subject: String, val spans: CharSequence)
+    private data class CachedMessageBody(
+        val textHash: Int,
+        val textLength: Int,
+        val linkMode: Int,
+        val subject: String,
+        val emojiOnly: Boolean,
+        val otpCode: String?,
+        val spans: CharSequence
+    )
+    private data class PrewarmItem(
+        val id: Long,
+        val rawBody: String,
+        val subject: String,
+        val isIncoming: Boolean
+    )
+    private val bodyCache = LruCache<Long, CachedMessageBody>(256)
+    private val prewarmDisposables = CompositeDisposable()
+    private var prewarmResults: RealmResults<Message>? = null
+    private val prewarmListener = io.realm.RealmChangeListener<RealmResults<Message>> { loaded ->
+        if (loaded.isLoaded && loaded.isValid && loaded.isNotEmpty()) {
+            prewarmLatestWindow(loaded)
+        }
+    }
+    @Volatile private var primaryTextMetrics: PrecomputedTextCompat.Params? = null
     private val subs = subscriptionManager.activeSubscriptionInfoList
 
     var theme: Colors.Theme = colors.theme()
 
     private val audioState = AudioState()
+
+    private fun attachAndPrewarm(results: RealmResults<Message>) {
+        prewarmResults = results
+        if (results.isValid) {
+            results.addChangeListener(prewarmListener)
+        }
+        if (results.isLoaded && results.isValid && results.isNotEmpty()) {
+            prewarmLatestWindow(results)
+        }
+    }
+
+    private fun detachPrewarmListener() {
+        prewarmResults?.takeIf { it.isValid }?.removeChangeListener(prewarmListener)
+        prewarmResults = null
+    }
+
+    private fun prewarmLatestWindow(results: RealmResults<Message>) {
+        if (!results.isLoaded || !results.isValid || results.isEmpty()) return
+        val total = results.size
+        val start = (total - 48).coerceAtLeast(0)
+        val linkMode = prefs.messageLinkHandling.get()
+        val items = ArrayList<PrewarmItem>(total - start)
+        for (i in start until total) {
+            val msg = results[i] ?: continue
+            if (synchronized(bodyCache) { bodyCache.get(msg.id)?.linkMode == linkMode }) continue
+            items.add(
+                PrewarmItem(
+                    id = msg.id,
+                    rawBody = msg.getText(false),
+                    subject = msg.getCleansedSubject(),
+                    isIncoming = !msg.isMe()
+                )
+            )
+        }
+        if (items.isEmpty()) return
+        val metrics = primaryTextMetrics
+        prewarmDisposables.add(
+            io.reactivex.Single.fromCallable {
+                for (item in items) {
+                    val display = buildDisplayCharSequence(item.subject, item.rawBody).first
+                    val entry = getOrBuildCachedBody(
+                        messageId = item.id,
+                        displayText = display,
+                        subject = item.subject,
+                        linkMode = linkMode,
+                        isIncoming = item.isIncoming
+                    )
+                    if (metrics != null && !entry.emojiOnly && entry.textLength > 40) {
+                        runCatching { PrecomputedTextCompat.create(entry.spans, metrics) }
+                    }
+                }
+            }
+                .subscribeOn(Schedulers.computation())
+                .subscribe({}, {})
+        )
+    }
+
+    private fun buildDisplayCharSequence(subject: String, bodyText: String): Pair<CharSequence, Boolean> {
+        val joined = subject.joinTo(bodyText, "\n")
+        val truncated = joined.length > MAX_MESSAGE_DISPLAY_LENGTH
+        val seq: CharSequence = if (subject.isNotBlank()) {
+            SpannableString(joined.truncateWithEllipses(MAX_MESSAGE_DISPLAY_LENGTH)).apply {
+                setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    0,
+                    subject.length.coerceAtMost(length),
+                    Spannable.SPAN_INCLUSIVE_EXCLUSIVE
+                )
+            }
+        } else {
+            joined.truncateWithEllipses(MAX_MESSAGE_DISPLAY_LENGTH)
+        }
+        return Pair(seq, truncated)
+    }
+
+    private fun getCachedBody(
+        messageId: Long,
+        displayText: CharSequence,
+        subject: String,
+        linkMode: Int
+    ): CachedMessageBody? {
+        val str = displayText.toString()
+        val hash = str.hashCode()
+        val len = str.length
+        val cached = synchronized(bodyCache) { bodyCache.get(messageId) } ?: return null
+        return if (cached.textHash == hash &&
+            cached.textLength == len &&
+            cached.linkMode == linkMode &&
+            cached.subject == subject
+        ) cached else null
+    }
+
+    private fun getOrBuildCachedBody(
+        messageId: Long,
+        displayText: CharSequence,
+        subject: String,
+        linkMode: Int,
+        isIncoming: Boolean
+    ): CachedMessageBody {
+        getCachedBody(messageId, displayText, subject, linkMode)?.let { return it }
+
+        val plainString = displayText.toString()
+        val emojiOnly = displayText.isEmojiOnly()
+        val otpCode = if (isIncoming && !emojiOnly) {
+            dev.texto.privacy.OtpDetector.extract(plainString)
+        } else {
+            null
+        }
+
+        val linked = SpannableStringBuilder(displayText)
+        val mask = Linkify.PHONE_NUMBERS or
+            if (linkMode == Preferences.MESSAGE_LINK_HANDLING_BLOCK) 0
+            else (Linkify.EMAIL_ADDRESSES or Linkify.WEB_URLS)
+        Linkify.addLinks(linked, mask)
+        for (span in linked.getSpans(0, linked.length, URLSpan::class.java)) {
+            val start = linked.getSpanStart(span)
+            val end = linked.getSpanEnd(span)
+            val phone = span.url.startsWith("tel:", ignoreCase = true)
+            if (phone || linkMode == Preferences.MESSAGE_LINK_HANDLING_ASK) {
+                val visibleNumber = linked.subSequence(start, end).toString()
+                linked.setSpan(object : ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        if (phone) dev.texto.privacy.PhoneDialing.choose(widget.context, visibleNumber)
+                        else messageLinkClicks.onNext(span.url.toUri())
+                    }
+                }, start, end, linked.getSpanFlags(span))
+                linked.removeSpan(span)
+            }
+        }
+
+        val built = CachedMessageBody(
+            textHash = plainString.hashCode(),
+            textLength = plainString.length,
+            linkMode = linkMode,
+            subject = subject,
+            emojiOnly = emojiOnly,
+            otpCode = otpCode,
+            spans = linked
+        )
+        synchronized(bodyCache) {
+            bodyCache.put(messageId, built)
+        }
+        return built
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: androidx.recyclerview.widget.RecyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView)
+        detachPrewarmListener()
+        prewarmDisposables.clear()
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): QkViewHolder {
         // Use the parent's context to inflate the layout, otherwise link clicks will crash the app
@@ -213,6 +408,7 @@ class MessagesAdapter @Inject constructor(
         val reactions: View
         val reactionText: TextView
         val status: TextView
+        var otpChip: TextView? = null
 
         if (isOutgoing) {
             val binding = MessageListItemOutBinding.bind(holder.itemView)
@@ -278,6 +474,7 @@ class MessagesAdapter @Inject constructor(
             reactions = binding.reactions
             reactionText = binding.reactionText
             status = binding.status
+            otpChip = binding.otpCopyChip
 
             // Bind the avatar and bubble colour
             binding.avatar.apply {
@@ -290,26 +487,7 @@ class MessagesAdapter @Inject constructor(
 
         dev.texto.privacy.MessageSelectionGesture.bind(body,message.id)
         val subject = message.getCleansedSubject()
-
-        var isMsgTextTruncated = false
-
-        // get message text to display, which may need to be truncated
-        val displayText = subject.joinTo(message.getText(false), "\n").let {
-            isMsgTextTruncated = (it.length > MAX_MESSAGE_DISPLAY_LENGTH)
-
-            // make subject sub-string bold, if subject is not blank
-            if (subject.isNotBlank())
-                SpannableString(it.truncateWithEllipses(MAX_MESSAGE_DISPLAY_LENGTH)).apply {
-                    setSpan(
-                        StyleSpan(Typeface.BOLD),
-                        0,
-                        subject.length,
-                        Spannable.SPAN_INCLUSIVE_EXCLUSIVE
-                    )
-                }
-            else
-                it.truncateWithEllipses(MAX_MESSAGE_DISPLAY_LENGTH)
-        }
+        val (displayText, isMsgTextTruncated) = buildDisplayCharSequence(subject, message.getText(false))
 
         // Bind the message status
         bindStatus(status, isMsgTextTruncated, message, next)
@@ -339,53 +517,76 @@ class MessagesAdapter @Inject constructor(
             bottom = if (canGroup(message, next)) 0 else 8.dpToPx(context)
         )
 
-        // Bind the body text
-        val emojiOnly = displayText.isEmojiOnly()
-        textViewStyler.setTextSize(
-            body,
-            when (emojiOnly) {
-                true -> TextViewStyler.SIZE_EMOJI
-                false -> TextViewStyler.SIZE_PRIMARY
-            }
-        )
-
         val linkMode = prefs.messageLinkHandling.get()
-        val cached=body.getTag(R.id.texto_message_links) as? LinkedBody
-        val spanString = if(cached?.text == displayText.toString() && cached.linkMode == linkMode && cached.subject == subject) cached.spans else {
-            val linked = SpannableStringBuilder(displayText)
-
-            // All spans are added explicitly: TextView autoLink replaces the movement method
-            // needed by native word selection when the view becomes selectable.
-            body.autoLinkMask = 0
-            body.linksClickable = true
-            body.movementMethod = ArrowKeyMovementMethod.getInstance()
-            val mask = Linkify.PHONE_NUMBERS or if (linkMode == Preferences.MESSAGE_LINK_HANDLING_BLOCK) 0 else (Linkify.EMAIL_ADDRESSES or Linkify.WEB_URLS)
-            Linkify.addLinks(linked, mask)
-            for (span in linked.getSpans(0, linked.length, URLSpan::class.java)) {
-                val start = linked.getSpanStart(span)
-                val end = linked.getSpanEnd(span)
-                val phone = span.url.startsWith("tel:", ignoreCase = true)
-                if (phone || linkMode == Preferences.MESSAGE_LINK_HANDLING_ASK) {
-                    val visibleNumber = linked.subSequence(start, end).toString()
-                    linked.setSpan(object : ClickableSpan() {
-                        override fun onClick(widget: View) {
-                            if (phone) dev.texto.privacy.PhoneDialing.choose(widget.context, visibleNumber)
-                            else messageLinkClicks.onNext(span.url.toUri())
-                        }
-                    }, start, end, linked.getSpanFlags(span))
-                    linked.removeSpan(span)
-                }
-            }
-
-            body.setTag(R.id.texto_message_links,LinkedBody(displayText.toString(),linkMode,subject,linked))
-            linked
-        }
+        val msgId = message.id
+        body.setTag(R.id.texto_message_links, msgId)
+        body.autoLinkMask = 0
+        body.linksClickable = true
         body.movementMethod = ArrowKeyMovementMethod.getInstance()
 
-        body.apply {
-            if (!android.text.TextUtils.equals(text,spanString) || cached?.linkMode != linkMode || cached?.subject != subject) text = spanString
-            setVisible(message.isSms() || spanString.isNotBlank())
+        val cachedEntry = getCachedBody(msgId, displayText, subject, linkMode)
+        val emojiOnly: Boolean
 
+        if (cachedEntry != null || displayText.length <= 160) {
+            val resolved = cachedEntry ?: getOrBuildCachedBody(
+                messageId = msgId,
+                displayText = displayText,
+                subject = subject,
+                linkMode = linkMode,
+                isIncoming = !isOutgoing
+            )
+            emojiOnly = resolved.emojiOnly
+            textViewStyler.setTextSize(
+                body,
+                if (emojiOnly) TextViewStyler.SIZE_EMOJI else TextViewStyler.SIZE_PRIMARY
+            )
+            if (!emojiOnly && primaryTextMetrics == null) {
+                primaryTextMetrics = runCatching { TextViewCompat.getTextMetricsParams(body) }.getOrNull()
+            }
+            if (!android.text.TextUtils.equals(body.text, resolved.spans)) {
+                body.text = resolved.spans
+            }
+            body.setVisible(message.isSms() || resolved.spans.isNotBlank())
+            bindOtpCopyChip(otpChip, resolved.otpCode)
+        } else {
+            // Long uncached message during fast scroll: bind lightweight text immediately,
+            // then linkify, warm native glyph layout cache, and extract OTP off the UI thread.
+            emojiOnly = false
+            textViewStyler.setTextSize(body, TextViewStyler.SIZE_PRIMARY)
+            val metrics = primaryTextMetrics
+                ?: runCatching { TextViewCompat.getTextMetricsParams(body) }.getOrNull()
+                    .also { primaryTextMetrics = it }
+            if (!android.text.TextUtils.equals(body.text, displayText)) {
+                body.text = displayText
+            }
+            body.setVisible(true)
+            bindOtpCopyChip(otpChip, null)
+
+            prewarmDisposables.add(
+                io.reactivex.Single.fromCallable {
+                    val built = getOrBuildCachedBody(
+                        messageId = msgId,
+                        displayText = displayText,
+                        subject = subject,
+                        linkMode = linkMode,
+                        isIncoming = !isOutgoing
+                    )
+                    if (metrics != null) {
+                        runCatching { PrecomputedTextCompat.create(built.spans, metrics) }
+                    }
+                    built
+                }
+                    .subscribeOn(Schedulers.computation())
+                    .observeOn(AndroidSchedulers.mainThread())
+                    .subscribe({ built ->
+                        if (body.getTag(R.id.texto_message_links) == msgId) {
+                            if (!android.text.TextUtils.equals(body.text, built.spans)) {
+                                body.text = built.spans
+                            }
+                            bindOtpCopyChip(otpChip, built.otpCode)
+                        }
+                    }, {})
+            )
         }
         val classicBubble = if (dev.texto.privacy.TextoAppearance.prefs(context).getString("bubbles", "fluid") == "classic")
             getBubble(emojiOnly = emojiOnly,
@@ -416,6 +617,53 @@ class MessagesAdapter @Inject constructor(
         }
 
         showEmojiReactions(reactions, reactionText, message)
+    }
+
+    private fun bindOtpCopyChip(chip: TextView?, otpCode: String?) {
+        if (chip == null) return
+        if (otpCode.isNullOrBlank()) {
+            chip.visibility = View.GONE
+            chip.setOnClickListener(null)
+            return
+        }
+
+        val viewContext = chip.context
+        val d = viewContext.resources.displayMetrics.density
+        val accent = dev.texto.privacy.TextoAppearance.accent(viewContext)
+        val control = dev.texto.privacy.TextoAppearance.controlColor(viewContext)
+        val ink = dev.texto.privacy.TextoAppearance.readableText(viewContext)
+
+        val shape = GradientDrawable().apply {
+            cornerRadius = 999f
+            setColor(ColorUtils.setAlphaComponent(accent, 34))
+            setStroke((1f * d).toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(control, 110))
+        }
+        chip.background = RippleDrawable(
+            ColorStateList.valueOf(ColorUtils.setAlphaComponent(accent, 56)),
+            shape,
+            null
+        )
+        chip.setTextColor(ink)
+
+        val iconSize = (15f * d).toInt()
+        val copyIcon = ContextCompat.getDrawable(viewContext, R.drawable.ic_content_copy_black_24dp)
+            ?.mutate()
+            ?.apply {
+                setBounds(0, 0, iconSize, iconSize)
+                setTint(control)
+            }
+        chip.setCompoundDrawablesRelative(copyIcon, null, null, null)
+
+        val label = "Copy $otpCode"
+        if (chip.text?.toString() != label) {
+            chip.text = label
+        }
+        chip.visibility = View.VISIBLE
+        chip.setOnClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            ClipboardUtils.copy(viewContext, otpCode)
+            Toast.makeText(viewContext, "Copied code $otpCode", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun showEmojiReactions(reactionsContainer: View, reactionTextView: TextView, message: Message) {

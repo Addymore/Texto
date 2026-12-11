@@ -225,6 +225,9 @@
         <receiver android:name=".receiver.BlockThreadReceiver" />
         <receiver android:name=".receiver.MessageMarkReceiver" />
         <receiver
+            android:name="dev.texto.privacy.CopyOtpReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".receiver.SpeakThreadsReceiver"
             android:exported="true">
             <intent-filter>

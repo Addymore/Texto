@@ -1,5 +1,19 @@
 [
   {
+    "versionCode": 2348,
+    "versionName": "1.8.4",
+    "added": [
+      "Quiet in-app message banner while reading another conversation, with tap-to-switch and configurable toggle in Themes.",
+      "Floating Jump-to-Bottom button with live unread badge when new messages arrive while scrolled up.",
+      "Offline one-tap OTP / verification code Copy button in notifications, quiet banners, and incoming message bubbles."
+    ],
+    "improved": [
+      "Off-thread PrecomputedTextCompat glyph layout warmup and 256-message Linkify span cache for smoother 120 Hz conversation scrolling."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
     "versionCode": 2347,
     "versionName": "1.8.3",
     "added": [],

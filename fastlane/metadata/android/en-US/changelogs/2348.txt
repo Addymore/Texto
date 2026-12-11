@@ -1,0 +1,4 @@
+- Add quiet in-app message banner while reading another conversation
+- Add floating Jump-to-Bottom pill with unread badge when scrolled up
+- Add 100% offline one-tap OTP verification code Copy chip in notifications and message bubbles
+- Pre-warm message spans and native glyph layout caches off the UI thread for smoother 120 Hz scrolling

@@ -74,7 +74,8 @@ class NotificationManagerImpl @Inject constructor(
     private val permissions: PermissionManager,
     private val phoneNumberUtils: PhoneNumberUtils,
     private val contactRepo: ContactRepository,
-    private val shortcutManager: ShortcutManager
+    private val shortcutManager: ShortcutManager,
+    private val activeConversationManager: dev.octoshrimpy.quik.manager.ActiveConversationManager
 ) : dev.octoshrimpy.quik.manager.NotificationManager {
 
     companion object {
@@ -206,10 +207,22 @@ class NotificationManagerImpl @Inject constructor(
                     context.grantUriPermission("com.android.systemui", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
 
+        val activeThread = activeConversationManager.getActiveConversation()
+        val quietInApp = activeThread != null &&
+            activeThread != threadId &&
+            dev.texto.privacy.InAppMessageBanner.enabled(context)
+
+        val previewMode = prefs.notificationPreviews(threadId).get()
+        val otpCode = if (previewMode == Preferences.NOTIFICATION_PREVIEWS_ALL) {
+            messages.lastOrNull { !it.isMe() }?.getText()?.let(dev.texto.privacy.OtpDetector::extract)
+        } else {
+            null
+        }
+
         val notification = NotificationCompat.Builder(context, getChannelIdForNotification(threadId))
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setColor(colors.theme(lastRecipient).theme)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setPriority(if (quietInApp) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_MAX)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setNumber(messages.size)
                 .setAutoCancel(true)
@@ -217,10 +230,10 @@ class NotificationManagerImpl @Inject constructor(
                 .setDeleteIntent(seenPI)
                 .setLights(Color.WHITE, 500, 2000)
                 .setWhen(conversation.lastMessage?.date ?: System.currentTimeMillis())
-                .setVibrate(if (prefs.vibration(threadId).get()) VIBRATE_PATTERN else longArrayOf(0))
+                .setVibrate(if (!quietInApp && prefs.vibration(threadId).get()) VIBRATE_PATTERN else longArrayOf(0))
 
-        // if preference set to silence notifications if no recipients in contacts
-        if (prefs.silentNotContact.get() && run {
+        // if quiet in-app banner is active or preference set to silence unknown senders
+        if (quietInApp || (prefs.silentNotContact.get() && run {
             val msgRecipientNumbers = conversation.recipients.map { it.address }
 
             // true if any message recipients are in device's contacts
@@ -231,7 +244,7 @@ class NotificationManagerImpl @Inject constructor(
                 .any { contactNumber ->
                     msgRecipientNumbers.any { phoneNumberUtils.compare(contactNumber, it) }
                 }
-        })
+        }))
             notification.setSilent(true)
         else
             notification.setSound(ringtone)
@@ -278,26 +291,36 @@ class NotificationManagerImpl @Inject constructor(
                 }
 
         // Bind the notification contents based on the notification preview mode
-        when (prefs.notificationPreviews(threadId).get()) {
+        val bannerTitle: String
+        val bannerPreview: String
+        when (previewMode) {
             Preferences.NOTIFICATION_PREVIEWS_ALL -> {
+                bannerTitle = conversation.getTitle()
+                bannerPreview = messages.lastOrNull()?.getSummary().orEmpty()
                 notification
                         .setLargeIcon(avatar)
                         .setStyle(messagingStyle)
             }
 
             Preferences.NOTIFICATION_PREVIEWS_NAME -> {
+                bannerTitle = conversation.getTitle()
+                bannerPreview = context.resources.getQuantityString(
+                    R.plurals.notification_new_messages, messages.size, messages.size
+                )
                 notification
                         .setLargeIcon(avatar)
-                        .setContentTitle(conversation.getTitle())
-                        .setContentText(context.resources.getQuantityString(
-                                R.plurals.notification_new_messages, messages.size, messages.size))
+                        .setContentTitle(bannerTitle)
+                        .setContentText(bannerPreview)
             }
 
-            Preferences.NOTIFICATION_PREVIEWS_NONE -> {
+            else -> {
+                bannerTitle = context.getString(R.string.app_name)
+                bannerPreview = context.resources.getQuantityString(
+                    R.plurals.notification_new_messages, messages.size, messages.size
+                )
                 notification
-                        .setContentTitle(context.getString(R.string.app_name))
-                        .setContentText(context.resources.getQuantityString(
-                                R.plurals.notification_new_messages, messages.size, messages.size))
+                        .setContentTitle(bannerTitle)
+                        .setContentText(bannerPreview)
             }
         }
 
@@ -307,8 +330,29 @@ class NotificationManagerImpl @Inject constructor(
             notification.addPerson(recipient.toPerson(context, colors))
         }
 
-        // Add the action buttons
+        // Prepend one-tap OTP copy action when an offline verification code is detected
+        if (otpCode != null) {
+            val copyIntent = Intent(context, dev.texto.privacy.CopyOtpReceiver::class.java)
+                .putExtra(dev.texto.privacy.CopyOtpReceiver.EXTRA_OTP_CODE, otpCode)
+                .putExtra(dev.texto.privacy.CopyOtpReceiver.EXTRA_THREAD_ID, threadId)
+            val copyPi = PendingIntent.getBroadcast(
+                context,
+                threadId.toInt() * 31 + 7,
+                copyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            notification.addAction(
+                NotificationCompat.Action.Builder(
+                    R.drawable.ic_content_copy_black_24dp,
+                    "Copy $otpCode",
+                    copyPi
+                ).build()
+            )
+        }
+
+        // Add the action buttons (reserve 1 of Android's 3 visible slots when OTP Copy is present)
         val actionLabels = context.resources.getStringArray(R.array.notification_actions)
+        val maxUserActions = if (otpCode != null) 2 else 3
         listOf(prefs.notifAction1, prefs.notifAction2, prefs.notifAction3)
                 .map { preference -> preference.get() }
                 .distinct()
@@ -393,9 +437,10 @@ class NotificationManagerImpl @Inject constructor(
                         else -> null
                     }
                 }
+                .take(maxUserActions)
                 .forEach { notification.addAction(it) }
 
-        if (prefs.qkreply.get()) {
+        if (prefs.qkreply.get() && !quietInApp) {
             notification.priority = NotificationCompat.PRIORITY_DEFAULT
 
             val intent = Intent(context, QkReplyActivity::class.java)
@@ -407,6 +452,17 @@ class NotificationManagerImpl @Inject constructor(
         val sc = shortcutManager.getOrCreateShortcut(threadId)
         notification.setShortcutInfo(sc)
         notificationManager.notify(threadId.toInt(), notification.build())
+
+        if (quietInApp) {
+            dev.texto.privacy.InAppMessageBanner.emit(
+                dev.texto.privacy.InAppMessageBanner.Event(
+                    threadId = threadId,
+                    title = bannerTitle,
+                    preview = bannerPreview,
+                    otpCode = otpCode
+                )
+            )
+        }
 
         // Wake screen
         if (prefs.wakeScreen(threadId).get()) {
