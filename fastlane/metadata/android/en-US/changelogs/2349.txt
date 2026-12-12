@@ -1,0 +1,2 @@
+- Fix conversation threads sometimes not opening when tapped in Inbox, Archived, or Search on Android 14–17 / OxygenOS
+- Launch in-app screens directly from the foreground Activity instead of Application context with FLAG_ACTIVITY_NEW_TASK

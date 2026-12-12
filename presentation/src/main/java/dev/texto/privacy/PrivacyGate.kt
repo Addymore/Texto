@@ -20,7 +20,11 @@ object PrivacyGate : Application.ActivityLifecycleCallbacks {
     val unlocked get() = session.unlocked
     var launchingExternalPicker = false
     @Volatile private var returnToInboxOnResume = false
+    @Volatile private var currentActivityRef: java.lang.ref.WeakReference<Activity>? = null
     private var started = 0
+
+    fun currentActivity(): Activity? =
+        currentActivityRef?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
 
     fun consumeReturnToInbox(): Boolean {
         val value = returnToInboxOnResume
@@ -146,9 +150,13 @@ object PrivacyGate : Application.ActivityLifecycleCallbacks {
             if (!unlocked) a.window.decorView.visibility = View.INVISIBLE
         }
     }
-    override fun onActivityStarted(a: Activity) { started++ }
+    override fun onActivityStarted(a: Activity) {
+        started++
+        currentActivityRef = java.lang.ref.WeakReference(a)
+    }
     override fun onActivityResumed(a: Activity) {
         if (a.isFinishing) return
+        currentActivityRef = java.lang.ref.WeakReference(a)
         launchingExternalPicker = false
         if (a is MainActivity) session.lock()
         if (protected(a)) {
@@ -169,5 +177,9 @@ object PrivacyGate : Application.ActivityLifecycleCallbacks {
         }
     }
     override fun onActivitySaveInstanceState(a: Activity, state: Bundle) {}
-    override fun onActivityDestroyed(a: Activity) {}
+    override fun onActivityDestroyed(a: Activity) {
+        if (currentActivityRef?.get() === a) {
+            currentActivityRef = null
+        }
+    }
 }

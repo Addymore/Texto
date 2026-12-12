@@ -49,12 +49,29 @@ class SearchAdapter @Inject constructor(
         val binding = SearchListItemBinding.inflate(LayoutInflater.from(parent.context), parent, false)
         return QkBindingViewHolder(binding).apply {
             itemView.setOnClickListener {
-                if (adapterPosition == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return@setOnClickListener
-                val result = getItem(adapterPosition)
-                if (result.messages == 0) navigator.showConversation(result.conversation.id)
+                val pos = adapterPosition
+                if (pos == androidx.recyclerview.widget.RecyclerView.NO_POSITION) return@setOnClickListener
+                val result = getItem(pos)
+                fun openConversation(query: String? = null) {
+                    var ctx: android.content.Context = itemView.context
+                    while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+                        ctx = ctx.baseContext
+                    }
+                    val activity = ctx as? android.app.Activity
+                    if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                        activity.startActivity(
+                            android.content.Intent(activity, dev.octoshrimpy.quik.feature.compose.ComposeActivity::class.java)
+                                .putExtra("threadId", result.conversation.id)
+                                .putExtra("query", query)
+                        )
+                    } else {
+                        navigator.showConversation(result.conversation.id, query)
+                    }
+                }
+                if (result.messages == 0) openConversation()
                 else dev.texto.privacy.TextoDialogs.builder(itemView.context)
                     .setTitle(result.conversation.getTitle()).setMessage(result.body)
-                    .setPositiveButton("Open conversation") { _, _ -> navigator.showConversation(result.conversation.id, result.query) }
+                    .setPositiveButton("Open conversation") { _, _ -> openConversation(result.query) }
                     .setNeutralButton("Select text") { _, _ -> dev.texto.privacy.SelectMessageText.show(itemView.context, result.body) }
                     .setNegativeButton("Close", null).show()
             }

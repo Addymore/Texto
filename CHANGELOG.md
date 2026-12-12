@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.5 — 12 December 2026
+
+- Fixed conversation threads failing to open when tapped in Inbox, Archived, or Search on Android 14–17 / OxygenOS (including with App Lock enabled): replaced `Application`-context `FLAG_ACTIVITY_NEW_TASK` launches in `QkNavigator`, `ConversationsAdapter`, and `SearchAdapter` with direct foreground `Activity.startActivity()` launches so Android/OxygenOS never silently drops or re-routes in-app navigation.
+
 ## 1.8.4 — 11 December 2026
 
 - Added a non-intrusive, theme-aware **Quiet In-App Banner** in conversations (`InAppMessageBanner`, configurable under *Themes → Messages & motion*): incoming messages from other threads appear as a compact top card pill (with one-tap view or OTP copy) instead of interrupting your reading flow with full heads-up overlays or `QkReply` popups.

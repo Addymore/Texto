@@ -70,14 +70,32 @@ class ConversationsAdapter @Inject constructor(
 
         return QkBindingViewHolder(binding).apply {
             binding.root.setOnClickListener {
-                val conversation = getItem(adapterPosition) ?: return@setOnClickListener
+                val pos = adapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                val conversation = getItem(pos) ?: return@setOnClickListener
                 when (toggleSelection(conversation.id, false)) {
-                    true -> notifyItemChanged(adapterPosition)
-                    false -> navigator.showConversation(conversation.id)
+                    true -> notifyItemChanged(pos)
+                    false -> {
+                        var clickCtx: android.content.Context = binding.root.context
+                        while (clickCtx is android.content.ContextWrapper && clickCtx !is android.app.Activity) {
+                            clickCtx = clickCtx.baseContext
+                        }
+                        val activity = clickCtx as? android.app.Activity
+                        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+                            activity.startActivity(
+                                android.content.Intent(activity, dev.octoshrimpy.quik.feature.compose.ComposeActivity::class.java)
+                                    .putExtra("threadId", conversation.id)
+                            )
+                        } else {
+                            navigator.showConversation(conversation.id)
+                        }
+                    }
                 }
             }
             binding.root.setOnLongClickListener {
-                val conversation = getItem(adapterPosition) ?: return@setOnLongClickListener true
+                val pos = adapterPosition
+                if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener true
+                val conversation = getItem(pos) ?: return@setOnLongClickListener true
                 onConversationLongClick?.let { it(conversation.id); return@setOnLongClickListener true }
                 var ctx: android.content.Context = binding.root.context
                 while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext

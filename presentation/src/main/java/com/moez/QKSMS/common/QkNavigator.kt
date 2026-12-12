@@ -24,15 +24,21 @@ import javax.inject.Inject
 
 open class QkNavigator @Inject constructor(val context: Context) {
     protected fun startActivity(intent: Intent) {
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        val foregroundActivity = dev.texto.privacy.PrivacyGate.currentActivity()
+        if (foregroundActivity != null) {
+            foregroundActivity.startActivity(intent)
+        } else {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
     }
 
     protected fun startActivityExternal(intent: Intent) {
-        if (intent.resolveActivity(context.packageManager) != null) {
-            startActivity(intent)
+        val target = if (intent.resolveActivity(context.packageManager) != null) {
+            intent
         } else {
-            startActivity(Intent.createChooser(intent, null))
+            Intent.createChooser(intent, null)
         }
+        startActivity(target)
     }
 }
