@@ -9,14 +9,20 @@ import dev.octoshrimpy.quik.model.Conversation
 import io.realm.Realm
 
 object ThreadActions {
-    fun show(activity: Activity, id: Long, select: () -> Unit) {
+    fun show(activity: Activity, id: Long, select: () -> Unit, onGroupChanged: (() -> Unit)? = null) {
         val state = Realm.getDefaultInstance().use { r -> r.where(Conversation::class.java).equalTo("id",id).findFirst()?.let { it.textoLocked to it.archived } } ?: return
         if(state.first && !PrivacyGate.unlocked) return
+        val isNormalInbox = !state.first && !state.second
         val labels = if(state.first) arrayOf("Move to normal messages", "Move to archive (remove lock)", "Move to recycle bin")
             else if(state.second) arrayOf("Move to normal messages", "Lock & archive this number", "Move to recycle bin", "Select multiple")
-            else arrayOf("Archive", "Lock & archive this number", "Move to recycle bin", "Select multiple")
+            else arrayOf("Move to group…", "Archive", "Lock & archive this number", "Move to recycle bin", "Select multiple")
         dev.texto.privacy.TextoDialogs.builder(activity).setTitle("Conversation actions")
-            .setItems(labels) { _, which ->
+            .setItems(labels) { _, rawWhich ->
+                if (isNormalInbox && rawWhich == 0) {
+                    showMoveToGroupDialog(activity, id, onGroupChanged)
+                    return@setItems
+                }
+                val which = if (isNormalInbox) rawWhich - 1 else rawWhich
                 if (which == 3) { select(); return@setItems }
                 if ((state.first && which < 2) || (state.second && which == 0)) {
                     TextoDialogs.builder(activity).setTitle(labels[which]).setMessage("This changes the number rules for every conversation containing these participants, including future messages.")
@@ -143,6 +149,55 @@ object ThreadActions {
             }
             activity.runOnUiThread { if(!activity.isDestroyed) Toast.makeText(activity,if(result.isSuccess) "Conversation moved" else "Could not move conversation. Unlock and try again.",Toast.LENGTH_LONG).show() }
         }.start()
+    }
+
+    fun showMoveToGroupDialog(activity: Activity, id: Long, onGroupChanged: (() -> Unit)? = null) {
+        val info = Realm.getDefaultInstance().use { r ->
+            val conv = r.where(Conversation::class.java).equalTo("id", id).findFirst() ?: return@use null
+            val addresses = conv.recipients.mapNotNull { it.address.takeIf(String::isNotBlank) }
+            val currentGroup = SmsGroups.resolveGroup(activity, conv)
+            Triple(conv.getTitle(), addresses, currentGroup)
+        } ?: return
+
+        val (title, addresses, currentGroup) = info
+        val assignable = SmsGroups.assignableTabs(activity)
+        val hasManual = SmsGroups.hasManualAssignment(activity, id, addresses)
+
+        val entries = mutableListOf<String>()
+        assignable.forEach { tab ->
+            val mark = if (tab.id == currentGroup) " ✓" else ""
+            entries.add("${tab.name}$mark")
+        }
+        val createIdx = entries.size
+        entries.add("+ Create new group…")
+        val resetIdx = if (hasManual) entries.size.also { entries.add("Reset to automatic") } else -1
+
+        TextoDialogs.builder(activity)
+            .setTitle("Move \"$title\" to group")
+            .setItems(entries.toTypedArray()) { _, idx ->
+                when {
+                    idx == createIdx -> {
+                        SmsGroupTabsView.showCreateGroupDialog(activity) { created ->
+                            SmsGroups.assignConversation(activity, id, addresses, created.id)
+                            Toast.makeText(activity, "Moved to ${created.name}", Toast.LENGTH_SHORT).show()
+                            onGroupChanged?.invoke()
+                        }
+                    }
+                    idx == resetIdx -> {
+                        SmsGroups.assignConversation(activity, id, addresses, null)
+                        Toast.makeText(activity, "Restored automatic grouping", Toast.LENGTH_SHORT).show()
+                        onGroupChanged?.invoke()
+                    }
+                    idx in assignable.indices -> {
+                        val target = assignable[idx]
+                        SmsGroups.assignConversation(activity, id, addresses, target.id)
+                        Toast.makeText(activity, "Moved to ${target.name}", Toast.LENGTH_SHORT).show()
+                        onGroupChanged?.invoke()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
 }

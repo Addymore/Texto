@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.6 — 23 December 2026
+
+- Added automatic & manual **SMS Grouping** with card-styled horizontal tabs directly below the **Texto** header (`All`, `Personal`, `Finance`, `Codes`, `Updates`, plus custom user groups via `+ Group`).
+- Each group card tab follows your chosen Texto card finish, shape, accent color, and theme, with live conversation counts and unread indicator dots.
+- Added **`Move to group…`** to the conversation long-press action menu so any inbox thread can be manually assigned to a built-in or custom group (persisting for future messages from that sender) or reset to automatic grouping.
+- Long-press custom group tabs to rename or delete them, or long-press any built-in tab / visit **Themes → Navigation** to toggle group tabs and automatic smart grouping.
+
 ## 1.8.5 — 12 December 2026
 
 - Fixed conversation threads failing to open when tapped in Inbox, Archived, or Search on Android 14–17 / OxygenOS (including with App Lock enabled): replaced `Application`-context `FLAG_ACTIVITY_NEW_TASK` launches in `QkNavigator`, `ConversationsAdapter`, and `SearchAdapter` with direct foreground `Activity.startActivity()` launches so Android/OxygenOS never silently drops or re-routes in-app navigation.

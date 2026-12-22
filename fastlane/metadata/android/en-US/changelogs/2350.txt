@@ -1,0 +1,3 @@
+- Add automatic & manual SMS grouping with card-styled tabs below the Texto header
+- Support built-in smart groups (All, Personal, Finance, Codes, Updates) and custom user groups
+- Long-press any main thread to move it into a group or create a new group

@@ -18,9 +18,9 @@ object OtpDetector {
     // Prefixed provider codes like G-482910 or FB-12345
     private val prefixedOtpRegex = Regex("""\b(?:G|FB|IG|WA|MS|TG)-(\d{4,8})\b""")
 
-    // Explicit keyword right next to the code, e.g. "code is: 482910", "OTP: 123-456"
+    // Explicit keyword right next to the code, e.g. "code is: 482910", "code (860304)", "OTP: 123-456"
     private val explicitAdjacentRegex = Regex(
-        """(?i)\b(?:code|otp|passcode|token|código|codigo|codice|bestätigungscode|tarakimu)\s*(?:de\s+v[eé]rification\s*)?(?:is|est|es|ni|:|=|-|#|\s){1,4}([0-9]{4,8}|[0-9]{3}-[0-9]{3,4})\b"""
+        """(?i)\b(?:code|otp|passcode|token|código|codigo|codice|bestätigungscode|tarakimu)\s*(?:de\s+v[eé]rification\s*)?(?:is|est|es|ni|:|=|-|#|\(|\[|\s){1,5}([0-9]{4,8}|[0-9]{3}-[0-9]{3,4})\b"""
     )
 
     // Code followed by keyword, e.g. "482910 is your verification code"
@@ -29,7 +29,7 @@ object OtpDetector {
     )
 
     private val strongCueRegex = Regex(
-        """(?i)(?:<#>|\botp\b|\bpasscode\b|\b2fa\b|\bmfa\b|one[-\s]?time|verification|v[eé]rification|verifizierung|verify\b|auth(?:entication|entification)?\b|security\s+code|login\s+code|sign[-\s]?in\s+code|confirmation\s+code|c[oó]digo|bestätigungscode|\bcode\s+(?:is|est|:))"""
+        """(?i)(?:<#>|\botp\b|\bpasscode\b|\b2fa\b|\bmfa\b|one[-\s]?time|verification|v[eé]rification|verifizierung|verify\b|auth(?:entication|entification)?\b|security\s+code|login\s+code|sign[-\s]?in\s+code|confirmation\s+code|use\s+(?:the\s+|this\s+)?code\b|c[oó]digo|bestätigungscode|\bcode\s*(?:is|est|:|\())"""
     )
 
     private val candidateDigitsRegex = Regex("""\b([0-9]{3}-[0-9]{3,4}|[0-9]{4,8})\b""")

@@ -166,6 +166,27 @@ class MainActivity : QkThemedActivity(), MainView {
         dev.texto.privacy.InboxArtwork.apply(this, binding.textoReachable, binding.textoHeader, binding.textoTitle, binding.textoSubtitle)
         binding.textoTitle.setOnLongClickListener { binding.drawer.archived.performClick(); true }
         binding.textoReachable.onPrivatePull = { dev.texto.privacy.PrivacyGate.pullDown(this) }
+        binding.textoGroupTabs.onGroupSelected = { groupId ->
+            conversationsAdapter.clearSelection()
+            val currentInbox = lastInboxData
+            if (currentInbox != null) {
+                conversationsAdapter.setConversationsSource(currentInbox, groupId)
+            }
+            binding.empty.text = if (groupId == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
+                getString(R.string.inbox_empty_text)
+            } else {
+                "No conversations in ${dev.texto.privacy.SmsGroups.groupName(this, groupId)}"
+            }
+        }
+        binding.textoGroupTabs.onGroupsChanged = {
+            conversationsAdapter.refreshGroupFilter()
+            binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups, force = true)
+        }
+        conversationsAdapter.onGroupsSnapshotChanged = { counts, unread ->
+            lastGroupCounts = counts
+            lastUnreadGroups = unread
+            binding.textoGroupTabs.render(counts, unread)
+        }
         viewModel.bindView(this)
         onNewIntentIntent.onNext(intent)
 
@@ -229,11 +250,14 @@ class MainActivity : QkThemedActivity(), MainView {
                 conversationsAdapter.clearSelection()
                 binding.toolbarSearch.text?.clear()
                 binding.drawerLayout.closeDrawers()
+                binding.textoGroupTabs.selectGroup(dev.texto.privacy.SmsClassifier.GROUP_ALL, notify = false)
                 backPressedSubject.onNext(NavItem.INBOX)
             }
             dev.texto.privacy.InboxArtwork.apply(this, binding.textoReachable, binding.textoHeader, binding.textoTitle, binding.textoSubtitle)
             dev.texto.privacy.TextoAppearance.smooth(binding.recyclerView)
             dev.texto.privacy.TextoAppearance.refreshRate(this)
+            conversationsAdapter.refreshGroupFilter()
+            binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups, force = true)
             binding.textoNavigation.rebuild()
             binding.textoNavigation.isVisible = !searchVisible && dev.texto.privacy.BottomNavigation.enabled(this)
         }
@@ -258,6 +282,9 @@ class MainActivity : QkThemedActivity(), MainView {
         } ?: Unit
 
     private var searchVisible = false
+    private var lastInboxData: io.realm.RealmResults<dev.octoshrimpy.quik.model.Conversation>? = null
+    private var lastGroupCounts: Map<String, Int> = emptyMap()
+    private var lastUnreadGroups: Set<String> = emptySet()
 
     override fun render(state: MainState) {
         if (state.hasError) {
@@ -266,6 +293,7 @@ class MainActivity : QkThemedActivity(), MainView {
         }
 
         binding.textoHeader.isVisible = state.page !is Searching && resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        binding.textoGroupTabs.isVisible = state.page is Inbox && dev.texto.privacy.SmsGroups.tabsVisible(this)
         searchVisible = state.page is Searching
         binding.textoNavigation.isVisible = !searchVisible && dev.texto.privacy.BottomNavigation.enabled(this)
         binding.textoNavigation.select(0)
@@ -344,9 +372,20 @@ class MainActivity : QkThemedActivity(), MainView {
                 title = getString(R.string.main_title_selected, state.page.selected)
                 if (binding.recyclerView.adapter !== conversationsAdapter)
                     binding.recyclerView.adapter = conversationsAdapter
-                conversationsAdapter.updateData(state.page.data)
+                lastInboxData = state.page.data
+                val selectedGroup = if (dev.texto.privacy.SmsGroups.tabsVisible(this)) {
+                    binding.textoGroupTabs.currentGroupId()
+                } else {
+                    dev.texto.privacy.SmsClassifier.GROUP_ALL
+                }
+                conversationsAdapter.setConversationsSource(state.page.data, selectedGroup)
+                binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups)
                 itemTouchHelper.attachToRecyclerView(binding.recyclerView)
-                binding.empty.setText(R.string.inbox_empty_text)
+                binding.empty.text = if (selectedGroup == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
+                    getString(R.string.inbox_empty_text)
+                } else {
+                    "No conversations in ${dev.texto.privacy.SmsGroups.groupName(this, selectedGroup)}"
+                }
             }
 
             is Searching -> {
@@ -365,7 +404,11 @@ class MainActivity : QkThemedActivity(), MainView {
                 }
                 if (binding.recyclerView.adapter !== conversationsAdapter)
                     binding.recyclerView.adapter = conversationsAdapter
-                conversationsAdapter.updateData(state.page.data)
+                conversationsAdapter.setConversationsSource(
+                    state.page.data,
+                    dev.texto.privacy.SmsClassifier.GROUP_ALL,
+                    reportCounts = false
+                )
                 itemTouchHelper.attachToRecyclerView(null)
                 binding.empty.setText(R.string.archived_empty_text)
             }

@@ -1,5 +1,18 @@
 [
   {
+    "versionCode": 2350,
+    "versionName": "1.8.6",
+    "added": [
+      "Automatic & manual SMS grouping with card-styled tabs below the Texto header (All, Personal, Finance, Codes, Updates, and custom groups).",
+      "Long-press any conversation to move it to a group or create a new custom group directly."
+    ],
+    "improved": [
+      "Live unread indicator dots and thread counts on each SMS group tab."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
     "versionCode": 2349,
     "versionName": "1.8.5",
     "added": [],

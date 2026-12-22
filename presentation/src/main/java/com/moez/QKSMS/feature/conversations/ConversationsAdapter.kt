@@ -47,7 +47,103 @@ class ConversationsAdapter @Inject constructor(
     private val phoneNumberUtils: PhoneNumberUtils
 ) : QkRealmAdapter<Conversation, QkBindingViewHolder<ConversationListItemBinding>>() {
     var onConversationLongClick: ((Long) -> Unit)? = null
+    var onGroupsSnapshotChanged: ((Map<String, Int>, Set<String>) -> Unit)? = null
     private val disposables = CompositeDisposable()
+
+    private var activeGroupId: String = dev.texto.privacy.SmsClassifier.GROUP_ALL
+    private var isFilteredMode: Boolean = false
+    private var reportGroupCounts: Boolean = true
+    private var sourceResults: io.realm.RealmResults<Conversation>? = null
+    private var filteredConversations: List<Conversation> = emptyList()
+    private val sourceChangeListener = io.realm.RealmChangeListener<io.realm.RealmResults<Conversation>> { results ->
+        recomputeGroupsAndFilter(results)
+    }
+
+    fun setConversationsSource(
+        results: io.realm.RealmResults<Conversation>?,
+        groupId: String,
+        reportCounts: Boolean = true
+    ) {
+        val sourceChanged = sourceResults !== results
+        val groupChanged = activeGroupId != groupId
+        reportGroupCounts = reportCounts
+        if (sourceChanged) {
+            detachSourceListener()
+            sourceResults = results
+            if (results != null && results.isValid) {
+                results.addChangeListener(sourceChangeListener)
+            }
+        }
+        activeGroupId = groupId
+        if (groupId == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
+            val wasFiltered = isFilteredMode
+            isFilteredMode = false
+            filteredConversations = emptyList()
+            if (sourceChanged || wasFiltered || super.getData() !== results) {
+                super.updateData(results)
+            }
+            if (results != null && results.isValid && results.isLoaded) {
+                recomputeGroupsAndFilter(results)
+            }
+        } else {
+            isFilteredMode = true
+            if (super.getData() != null) {
+                super.updateData(null)
+            }
+            if (results != null && results.isValid && results.isLoaded) {
+                recomputeGroupsAndFilter(results)
+            } else if (groupChanged || sourceChanged) {
+                filteredConversations = emptyList()
+                emptyView?.isVisible = true
+                notifyDataSetChanged()
+            }
+        }
+    }
+
+    fun refreshGroupFilter() {
+        val current = sourceResults
+        if (current != null && current.isValid && current.isLoaded) {
+            recomputeGroupsAndFilter(current)
+        }
+    }
+
+    private fun detachSourceListener() {
+        sourceResults?.takeIf { it.isValid }?.removeChangeListener(sourceChangeListener)
+        sourceResults = null
+    }
+
+    private fun recomputeGroupsAndFilter(results: io.realm.RealmResults<Conversation>) {
+        if (!results.isValid || !results.isLoaded) return
+        val counts = HashMap<String, Int>()
+        val unreadGroups = HashSet<String>()
+        val matched = if (isFilteredMode) ArrayList<Conversation>() else null
+
+        var total = 0
+        for (i in 0 until results.size) {
+            val conv = results[i] ?: continue
+            if (!conv.isValid) continue
+            total++
+            val group = dev.texto.privacy.SmsGroups.resolveGroup(context, conv)
+            counts[group] = (counts[group] ?: 0) + 1
+            if (conv.unread) {
+                unreadGroups.add(dev.texto.privacy.SmsClassifier.GROUP_ALL)
+                unreadGroups.add(group)
+            }
+            if (matched != null && group == activeGroupId) {
+                matched.add(conv)
+            }
+        }
+        counts[dev.texto.privacy.SmsClassifier.GROUP_ALL] = total
+        if (reportGroupCounts) {
+            onGroupsSnapshotChanged?.invoke(counts, unreadGroups)
+        }
+
+        if (isFilteredMode && matched != null) {
+            filteredConversations = matched
+            emptyView?.isVisible = matched.isEmpty()
+            notifyDataSetChanged()
+        }
+    }
 
     var hasScheduledConversation: Set<Long> = emptySet()
         set(value) {
@@ -100,9 +196,11 @@ class ConversationsAdapter @Inject constructor(
                 var ctx: android.content.Context = binding.root.context
                 while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext
                 (ctx as? android.app.Activity)?.let { activity ->
-                    dev.texto.privacy.ThreadActions.show(activity, conversation.id) {
+                    dev.texto.privacy.ThreadActions.show(activity, conversation.id, select = {
                         toggleSelection(conversation.id); notifyDataSetChanged()
-                    }
+                    }, onGroupChanged = {
+                        refreshGroupFilter()
+                    })
                 }
                 true
             }
@@ -140,6 +238,18 @@ class ConversationsAdapter @Inject constructor(
         binding.root.contentDescription = "${title}, ${conversation.messageCount} messages, ${conversation.unreadCount} unread. ${conversation.snippet.orEmpty()}"
     }
 
+    override fun getItemCount(): Int {
+        return if (isFilteredMode) filteredConversations.size else super.getItemCount()
+    }
+
+    override fun getItem(index: Int): Conversation? {
+        return if (isFilteredMode) {
+            filteredConversations.getOrNull(index)?.takeIf { it.isValid }
+        } else {
+            super.getItem(index)
+        }
+    }
+
     override fun getItemId(position: Int): Long {
         return getItem(position)?.id ?: -1
     }
@@ -150,6 +260,7 @@ class ConversationsAdapter @Inject constructor(
 
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
         super.onDetachedFromRecyclerView(recyclerView)
+        detachSourceListener()
         disposables.clear()
     }
 
