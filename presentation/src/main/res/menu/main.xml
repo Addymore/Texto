@@ -28,6 +28,13 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/move_to_group"
+        android:icon="@drawable/ic_inbox_black_24dp"
+        android:title="Move to group"
+        android:visible="false"
+        app:showAsAction="ifRoom" />
+
+    <item
         android:id="@+id/archive"
         android:icon="@drawable/ic_archive_white_24dp"
         android:title="@string/main_menu_archive"

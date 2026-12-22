@@ -24,6 +24,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.text.buildSpannedString
 import androidx.core.view.isVisible
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import dev.octoshrimpy.quik.R
 import dev.octoshrimpy.quik.common.Navigator
@@ -50,11 +51,23 @@ class ConversationsAdapter @Inject constructor(
     var onGroupsSnapshotChanged: ((Map<String, Int>, Set<String>) -> Unit)? = null
     private val disposables = CompositeDisposable()
 
+    private data class FilteredRowSig(
+        val id: Long,
+        val date: Long,
+        val unreadCount: Long,
+        val messageCount: Long,
+        val pinned: Boolean,
+        val titleHash: Int,
+        val snippetHash: Int,
+        val draftHash: Int
+    )
+
     private var activeGroupId: String = dev.texto.privacy.SmsClassifier.GROUP_ALL
     private var isFilteredMode: Boolean = false
     private var reportGroupCounts: Boolean = true
     private var sourceResults: io.realm.RealmResults<Conversation>? = null
     private var filteredConversations: List<Conversation> = emptyList()
+    private var filteredSigs: List<FilteredRowSig> = emptyList()
     private val sourceChangeListener = io.realm.RealmChangeListener<io.realm.RealmResults<Conversation>> { results ->
         recomputeGroupsAndFilter(results)
     }
@@ -79,6 +92,7 @@ class ConversationsAdapter @Inject constructor(
             val wasFiltered = isFilteredMode
             isFilteredMode = false
             filteredConversations = emptyList()
+            filteredSigs = emptyList()
             if (sourceChanged || wasFiltered || super.getData() !== results) {
                 super.updateData(results)
             }
@@ -94,10 +108,27 @@ class ConversationsAdapter @Inject constructor(
                 recomputeGroupsAndFilter(results)
             } else if (groupChanged || sourceChanged) {
                 filteredConversations = emptyList()
+                filteredSigs = emptyList()
                 emptyView?.isVisible = true
                 notifyDataSetChanged()
             }
         }
+    }
+
+    fun unreadThreadIdsInGroup(groupId: String): List<Long> {
+        val results = sourceResults ?: return emptyList()
+        if (!results.isValid || !results.isLoaded) return emptyList()
+        val ids = ArrayList<Long>()
+        for (i in 0 until results.size) {
+            val conv = results[i] ?: continue
+            if (!conv.isValid || !conv.unread) continue
+            if (groupId == dev.texto.privacy.SmsClassifier.GROUP_ALL ||
+                dev.texto.privacy.SmsGroups.resolveGroup(context, conv) == groupId
+            ) {
+                ids.add(conv.id)
+            }
+        }
+        return ids
     }
 
     fun refreshGroupFilter() {
@@ -117,6 +148,7 @@ class ConversationsAdapter @Inject constructor(
         val counts = HashMap<String, Int>()
         val unreadGroups = HashSet<String>()
         val matched = if (isFilteredMode) ArrayList<Conversation>() else null
+        val nextSigs = if (isFilteredMode) ArrayList<FilteredRowSig>() else null
 
         var total = 0
         for (i in 0 until results.size) {
@@ -129,8 +161,20 @@ class ConversationsAdapter @Inject constructor(
                 unreadGroups.add(dev.texto.privacy.SmsClassifier.GROUP_ALL)
                 unreadGroups.add(group)
             }
-            if (matched != null && group == activeGroupId) {
+            if (matched != null && nextSigs != null && group == activeGroupId) {
                 matched.add(conv)
+                nextSigs.add(
+                    FilteredRowSig(
+                        id = conv.id,
+                        date = conv.date,
+                        unreadCount = conv.unreadCount,
+                        messageCount = conv.messageCount,
+                        pinned = conv.pinned,
+                        titleHash = conv.getTitle().hashCode(),
+                        snippetHash = conv.snippet.orEmpty().hashCode(),
+                        draftHash = conv.draft.hashCode()
+                    )
+                )
             }
         }
         counts[dev.texto.privacy.SmsClassifier.GROUP_ALL] = total
@@ -138,10 +182,27 @@ class ConversationsAdapter @Inject constructor(
             onGroupsSnapshotChanged?.invoke(counts, unreadGroups)
         }
 
-        if (isFilteredMode && matched != null) {
+        if (isFilteredMode && matched != null && nextSigs != null) {
+            val oldSigs = filteredSigs
             filteredConversations = matched
+            filteredSigs = nextSigs
             emptyView?.isVisible = matched.isEmpty()
-            notifyDataSetChanged()
+
+            if (oldSigs.isEmpty() && nextSigs.isEmpty()) return
+            if (oldSigs.isEmpty() || nextSigs.isEmpty()) {
+                notifyDataSetChanged()
+                return
+            }
+
+            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize(): Int = oldSigs.size
+                override fun getNewListSize(): Int = nextSigs.size
+                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                    oldSigs[oldItemPosition].id == nextSigs[newItemPosition].id
+                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
+                    oldSigs[oldItemPosition] == nextSigs[newItemPosition]
+            }, false)
+            diff.dispatchUpdatesTo(this)
         }
     }
 

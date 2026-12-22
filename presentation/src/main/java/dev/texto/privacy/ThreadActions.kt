@@ -200,4 +200,53 @@ object ThreadActions {
             .show()
     }
 
+    fun showBatchMoveToGroupDialog(activity: Activity, threadIds: List<Long>, onGroupChanged: (() -> Unit)? = null) {
+        if (threadIds.isEmpty()) return
+        if (threadIds.size == 1) {
+            showMoveToGroupDialog(activity, threadIds.first(), onGroupChanged)
+            return
+        }
+        val items = Realm.getDefaultInstance().use { r ->
+            threadIds.mapNotNull { tid ->
+                val conv = r.where(Conversation::class.java).equalTo("id", tid).findFirst() ?: return@mapNotNull null
+                tid to conv.recipients.mapNotNull { it.address.takeIf(String::isNotBlank) }
+            }
+        }
+        if (items.isEmpty()) return
+
+        val assignable = SmsGroups.assignableTabs(activity)
+        val entries = assignable.map { it.name }.toMutableList()
+        val createIdx = entries.size
+        entries.add("+ Create new group…")
+        val resetIdx = entries.size
+        entries.add("Reset to automatic")
+
+        TextoDialogs.builder(activity)
+            .setTitle("Move ${items.size} conversations to group")
+            .setItems(entries.toTypedArray()) { _, idx ->
+                when {
+                    idx == createIdx -> {
+                        SmsGroupTabsView.showCreateGroupDialog(activity) { created ->
+                            SmsGroups.assignConversations(activity, items, created.id)
+                            Toast.makeText(activity, "Moved ${items.size} conversations to ${created.name}", Toast.LENGTH_SHORT).show()
+                            onGroupChanged?.invoke()
+                        }
+                    }
+                    idx == resetIdx -> {
+                        SmsGroups.assignConversations(activity, items, null)
+                        Toast.makeText(activity, "Restored automatic grouping for ${items.size} conversations", Toast.LENGTH_SHORT).show()
+                        onGroupChanged?.invoke()
+                    }
+                    idx in assignable.indices -> {
+                        val target = assignable[idx]
+                        SmsGroups.assignConversations(activity, items, target.id)
+                        Toast.makeText(activity, "Moved ${items.size} conversations to ${target.name}", Toast.LENGTH_SHORT).show()
+                        onGroupChanged?.invoke()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
 }

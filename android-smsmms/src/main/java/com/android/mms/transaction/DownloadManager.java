@@ -53,7 +53,11 @@ public class DownloadManager {
         mMap.put(location, receiver);
 
         // Use unique action in order to avoid cancellation of notifying download result.
-        context.getApplicationContext().registerReceiver(receiver, new IntentFilter(receiver.mAction));
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.getApplicationContext().registerReceiver(receiver, new IntentFilter(receiver.mAction), Context.RECEIVER_EXPORTED);
+        } else {
+            context.getApplicationContext().registerReceiver(receiver, new IntentFilter(receiver.mAction));
+        }
 
         Timber.v("receiving with system method");
         final String fileName = "download." + Math.abs(new Random().nextLong()) + ".dat";

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.7 — 23 December 2026
+
+- Added **drag-to-reorder SMS group tabs**: long-press and slide any group card tab on top of another to reorder tabs smoothly in real time.
+- Added **delete & restore groups** for both built-in and custom groups (deleted groups keep their names and manual sender assignments and can be restored in one tap from the `Restore` chip or group menu).
+- Added practical group tools when tapping an active group tab: **Mark all read in group**, **Mute / Unmute notifications per group** (`🔇` indicator), **Rename**, **Delete**, and **Restore**, plus **batch Move to group** in the multi-select inbox toolbar.
+- Improved **OTP Copy** on notifications so **`Copy <code>`** is always available even when the app or device is locked (including under OxygenOS App Lock or hidden-preview lockscreen modes).
+- Upgraded `targetSdk` to **Android 14 (API 34)** with API 33+ `registerReceiver` export flags and `dataSync` foreground service declarations, replaced deprecated `ViewModelProviders` with `ViewModelProvider`, switched filtered group list updates to **`DiffUtil`**, closed remaining background `Realm` instances, and skipped redundant cold-start Realm write loops.
+
 ## 1.8.6 — 23 December 2026
 
 - Added automatic & manual **SMS Grouping** with card-styled horizontal tabs directly below the **Texto** header (`All`, `Personal`, `Finance`, `Codes`, `Updates`, plus custom user groups via `+ Group`).

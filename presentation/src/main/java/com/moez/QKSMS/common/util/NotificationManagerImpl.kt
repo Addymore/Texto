@@ -211,18 +211,17 @@ class NotificationManagerImpl @Inject constructor(
         val quietInApp = activeThread != null &&
             activeThread != threadId &&
             dev.texto.privacy.InAppMessageBanner.enabled(context)
+        val groupMuted = dev.texto.privacy.SmsGroups.isConversationMutedByGroup(context, conversation)
+        val silentNotification = quietInApp || groupMuted
 
         val previewMode = prefs.notificationPreviews(threadId).get()
-        val otpCode = if (previewMode == Preferences.NOTIFICATION_PREVIEWS_ALL) {
-            messages.lastOrNull { !it.isMe() }?.getText()?.let(dev.texto.privacy.OtpDetector::extract)
-        } else {
-            null
-        }
+        // Always detect OTP offline so "Copy <code>" works even when app/device is locked or previews are hidden
+        val otpCode = messages.lastOrNull { !it.isMe() }?.getText()?.let(dev.texto.privacy.OtpDetector::extract)
 
         val notification = NotificationCompat.Builder(context, getChannelIdForNotification(threadId))
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setColor(colors.theme(lastRecipient).theme)
-                .setPriority(if (quietInApp) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_MAX)
+                .setPriority(if (silentNotification) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_MAX)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setNumber(messages.size)
                 .setAutoCancel(true)
@@ -230,10 +229,10 @@ class NotificationManagerImpl @Inject constructor(
                 .setDeleteIntent(seenPI)
                 .setLights(Color.WHITE, 500, 2000)
                 .setWhen(conversation.lastMessage?.date ?: System.currentTimeMillis())
-                .setVibrate(if (!quietInApp && prefs.vibration(threadId).get()) VIBRATE_PATTERN else longArrayOf(0))
+                .setVibrate(if (!silentNotification && prefs.vibration(threadId).get()) VIBRATE_PATTERN else longArrayOf(0))
 
-        // if quiet in-app banner is active or preference set to silence unknown senders
-        if (quietInApp || (prefs.silentNotContact.get() && run {
+        // if quiet in-app banner is active, group is muted, or preference silences unknown senders
+        if (silentNotification || (prefs.silentNotContact.get() && run {
             val msgRecipientNumbers = conversation.recipients.map { it.address }
 
             // true if any message recipients are in device's contacts
@@ -330,7 +329,7 @@ class NotificationManagerImpl @Inject constructor(
             notification.addPerson(recipient.toPerson(context, colors))
         }
 
-        // Prepend one-tap OTP copy action when an offline verification code is detected
+        // Prepend one-tap OTP copy action — visible even when device or OxygenOS App Lock is locked
         if (otpCode != null) {
             val copyIntent = Intent(context, dev.texto.privacy.CopyOtpReceiver::class.java)
                 .putExtra(dev.texto.privacy.CopyOtpReceiver.EXTRA_OTP_CODE, otpCode)
@@ -341,13 +340,26 @@ class NotificationManagerImpl @Inject constructor(
                 copyIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            notification.addAction(
-                NotificationCompat.Action.Builder(
-                    R.drawable.ic_content_copy_black_24dp,
-                    "Copy $otpCode",
-                    copyPi
-                ).build()
-            )
+            val copyAction = NotificationCompat.Action.Builder(
+                R.drawable.ic_content_copy_black_24dp,
+                "Copy $otpCode",
+                copyPi
+            ).build()
+            notification.addAction(copyAction)
+            notification.setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+
+            // Also attach a lockscreen/locked-app publicVersion so the Copy action remains available even if system redacts message body
+            val publicNotification = NotificationCompat.Builder(context, getChannelIdForNotification(threadId))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setColor(colors.theme(lastRecipient).theme)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(if (previewMode == Preferences.NOTIFICATION_PREVIEWS_NONE) context.getString(R.string.app_name) else conversation.getTitle())
+                .setContentText("Verification code ready to copy")
+                .setAutoCancel(true)
+                .setContentIntent(contentPI)
+                .addAction(copyAction)
+                .build()
+            notification.setPublicVersion(publicNotification)
         }
 
         // Add the action buttons (reserve 1 of Android's 3 visible slots when OTP Copy is present)
@@ -440,7 +452,7 @@ class NotificationManagerImpl @Inject constructor(
                 .take(maxUserActions)
                 .forEach { notification.addAction(it) }
 
-        if (prefs.qkreply.get() && !quietInApp) {
+        if (prefs.qkreply.get() && !silentNotification) {
             notification.priority = NotificationCompat.PRIORITY_DEFAULT
 
             val intent = Intent(context, QkReplyActivity::class.java)
@@ -477,14 +489,32 @@ class NotificationManagerImpl @Inject constructor(
     }
 
     override fun notifyFailed(msgId: Long) {
-        val message = messageRepo.getMessage(msgId)
+        io.realm.Realm.getDefaultInstance().use { realm ->
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                realm.refresh()
+            }
+            val message = realm.where(dev.octoshrimpy.quik.model.Message::class.java)
+                .equalTo("trashedAt", 0L)
+                .equalTo("id", msgId)
+                .findFirst()
 
-        if (message == null || !message.isFailedMessage()) {
-            return
+            if (message == null || !message.isFailedMessage()) {
+                return
+            }
+
+            val conversation = realm.where(dev.octoshrimpy.quik.model.Conversation::class.java)
+                .equalTo("id", message.threadId)
+                .findFirst() ?: return
+            val policy = dev.texto.privacy.TextoPolicy(context)
+            if (conversation.recipients.any { policy.decision(it.address).let { d -> d.archived || d.blocked } }) return
+            notifyFailedWithRealmData(message, conversation)
         }
+    }
 
-        val conversation = conversationRepo.getConversation(message.threadId) ?: return
-        if (conversation.recipients.any { dev.texto.privacy.TextoPolicy(context).decision(it.address).let { it.archived || it.blocked } }) return
+    private fun notifyFailedWithRealmData(
+        message: dev.octoshrimpy.quik.model.Message,
+        conversation: dev.octoshrimpy.quik.model.Conversation
+    ) {
         val lastRecipient = conversation.lastMessage?.let { lastMessage ->
             conversation.recipients.find { recipient ->
                 phoneNumberUtils.compare(recipient.address, lastMessage.address)
@@ -589,10 +619,19 @@ class NotificationManagerImpl @Inject constructor(
 
             else -> {
                 if (getNotificationChannel(threadId) != null) return
-                val conversation = conversationRepo.getConversation(threadId) ?: return
-        if (conversation.recipients.any { dev.texto.privacy.TextoPolicy(context).decision(it.address).let { it.archived || it.blocked } }) { cancel(threadId.toInt()); return }
+                val title = io.realm.Realm.getDefaultInstance().use { realm ->
+                    if (Looper.myLooper() != Looper.getMainLooper()) realm.refresh()
+                    val conversation = realm.where(dev.octoshrimpy.quik.model.Conversation::class.java)
+                        .equalTo("id", threadId)
+                        .findFirst() ?: return
+                    val policy = dev.texto.privacy.TextoPolicy(context)
+                    if (conversation.recipients.any { policy.decision(it.address).let { d -> d.archived || d.blocked } }) {
+                        cancel(threadId.toInt())
+                        return
+                    }
+                    conversation.getTitle()
+                }
                 val channelId = buildNotificationChannelId(threadId)
-                val title = conversation.getTitle()
                 listOf(
                     NotificationChannel(channelId, title, NotificationManager.IMPORTANCE_HIGH).apply {
                         enableLights(true)

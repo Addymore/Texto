@@ -494,7 +494,11 @@ public class Transaction {
 
                 };
 
-                context.registerReceiver(receiver, filter);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    context.registerReceiver(receiver, filter);
+                }
             } catch (Throwable e) {
                 Timber.e(e, "exception thrown");
             }

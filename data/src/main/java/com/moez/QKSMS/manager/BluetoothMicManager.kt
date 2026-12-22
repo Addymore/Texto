@@ -45,9 +45,14 @@ class BluetoothMicManager(
 
     init {
         // register for bluetooth sco broadcast intents
-        context.registerReceiver(this, IntentFilter().apply {
+        val filter = IntentFilter().apply {
             addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
-        })
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(this, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            context.registerReceiver(this, filter)
+        }
     }
 
     var device: AudioDeviceInfo? = null

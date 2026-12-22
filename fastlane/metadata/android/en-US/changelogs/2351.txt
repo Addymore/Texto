@@ -1,0 +1,4 @@
+- Drag-to-reorder SMS group tabs by sliding one card on top of another
+- Delete and restore groups (built-in and custom), mute notifications per group, mark all read in a group, and batch move selected threads
+- Show one-tap OTP Copy on notifications even when the app or device is locked
+- Upgrade targetSdk to API 34, add DiffUtil for filtered group tabs, close background Realm instances, and speed up cold startup

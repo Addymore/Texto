@@ -89,23 +89,38 @@ class QKApplication : Application(), HasActivityInjector, HasBroadcastReceiverIn
                 .schemaVersion(QkRealmMigration.SCHEMA_VERSION)
                 .build())
 
-        // Rebuild derived privacy flags before any activity can query migrated conversations.
-        Realm.getDefaultInstance().use { realm -> realm.executeTransaction {
-            val trash = dev.texto.privacy.TrashStore(this)
-            trash.reconcile(realm)
-            if (!getSharedPreferences("texto_privacy", MODE_PRIVATE).getBoolean("counts_v17", false)) dev.texto.privacy.TrashStore.refresh(realm)
-            val policy = dev.texto.privacy.TextoPolicy(this)
-            if(!policy.preferences.getBoolean("persistent_archive_v1",false)) {
-                val addresses=realm.where(dev.octoshrimpy.quik.model.Conversation::class.java).equalTo("archived",true).findAll().flatMap { c -> c.recipients.map { it.address } }
-                policy.save("archived",policy.entries("archived")+addresses)
-                policy.preferences.edit().putBoolean("persistent_archive_v1",true).commit()
+        // Rebuild derived privacy flags only when privacy rules, trash tombstones, or one-time migrations changed.
+        val textoPrefs = getSharedPreferences("texto_privacy", MODE_PRIVATE)
+        val policy = dev.texto.privacy.TextoPolicy(this)
+        val trashPrefs = getSharedPreferences("texto_trash", MODE_PRIVATE)
+        val needsCounts = !textoPrefs.getBoolean("counts_v17", false)
+        val needsArchiveMigration = !policy.preferences.getBoolean("persistent_archive_v1", false)
+        val reconcileSig = "${policy.entries("locked").sorted().joinToString(",")}|${trashPrefs.all.size}|$needsCounts|$needsArchiveMigration"
+        if (needsCounts || needsArchiveMigration || textoPrefs.getString("startup_reconcile_sig", null) != reconcileSig) {
+            Realm.getDefaultInstance().use { realm ->
+                realm.executeTransaction {
+                    val trash = dev.texto.privacy.TrashStore(this)
+                    trash.reconcile(realm)
+                    if (needsCounts) dev.texto.privacy.TrashStore.refresh(realm)
+                    if (needsArchiveMigration) {
+                        val addresses = realm.where(dev.octoshrimpy.quik.model.Conversation::class.java)
+                            .equalTo("archived", true)
+                            .findAll()
+                            .flatMap { c -> c.recipients.map { it.address } }
+                        policy.save("archived", policy.entries("archived") + addresses)
+                        policy.preferences.edit().putBoolean("persistent_archive_v1", true).commit()
+                    }
+                    realm.where(dev.octoshrimpy.quik.model.Conversation::class.java).findAll().forEach { conversation ->
+                        conversation.textoLocked = conversation.recipients.any { policy.decision(it.address).locked }
+                        if (conversation.textoLocked) conversation.archived = true
+                    }
+                }
             }
-            realm.where(dev.octoshrimpy.quik.model.Conversation::class.java).findAll().forEach { conversation ->
-                conversation.textoLocked = conversation.recipients.any { policy.decision(it.address).locked }
-                if (conversation.textoLocked) conversation.archived = true
-            }
-        } }
-        getSharedPreferences("texto_privacy", MODE_PRIVATE).edit().putBoolean("counts_v17", true).apply()
+            textoPrefs.edit()
+                .putBoolean("counts_v17", true)
+                .putString("startup_reconcile_sig", reconcileSig)
+                .apply()
+        }
         qkMigration.performMigration()
 
         GlobalScope.launch(Dispatchers.IO) {

@@ -35,7 +35,6 @@ import androidx.core.view.GravityCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.ViewModelProviders
 import androidx.recyclerview.widget.ItemTouchHelper
 import com.google.android.material.snackbar.Snackbar
 import com.jakewharton.rxbinding2.view.clicks
@@ -121,7 +120,7 @@ class MainActivity : QkThemedActivity(), MainView {
     override val snackbarButtonIntent: Subject<Unit> = PublishSubject.create()
 
     private val viewModel by lazy {
-        ViewModelProviders.of(this, viewModelFactory)[MainViewModel::class.java]
+        ViewModelProvider(this, viewModelFactory)[MainViewModel::class.java]
     }
     private val toggle by lazy {
         ActionBarDrawerToggle(
@@ -182,6 +181,19 @@ class MainActivity : QkThemedActivity(), MainView {
             conversationsAdapter.refreshGroupFilter()
             binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups, force = true)
         }
+        binding.textoGroupTabs.onMarkGroupRead = { groupId ->
+            val unreadIds = conversationsAdapter.unreadThreadIdsInGroup(groupId)
+            if (unreadIds.isNotEmpty()) {
+                io.reactivex.Completable.fromAction {
+                    messageRepo.markRead(unreadIds)
+                }
+                    .subscribeOn(io.reactivex.schedulers.Schedulers.io())
+                    .subscribe({}, {})
+            }
+        }
+        conversationsAdapter.selectionChanges
+            .autoDisposable(scope())
+            .subscribe { ids -> lastSelectedThreadIds = ids.toList() }
         conversationsAdapter.onGroupsSnapshotChanged = { counts, unread ->
             lastGroupCounts = counts
             lastUnreadGroups = unread
@@ -285,6 +297,7 @@ class MainActivity : QkThemedActivity(), MainView {
     private var lastInboxData: io.realm.RealmResults<dev.octoshrimpy.quik.model.Conversation>? = null
     private var lastGroupCounts: Map<String, Int> = emptyMap()
     private var lastUnreadGroups: Set<String> = emptySet()
+    private var lastSelectedThreadIds: List<Long> = emptyList()
 
     override fun render(state: MainState) {
         if (state.hasError) {
@@ -333,6 +346,8 @@ class MainActivity : QkThemedActivity(), MainView {
         binding.toolbar.menu.apply {
             findItem(R.id.select_all)?.isVisible =
                 (conversationsAdapter.itemCount > 1) && selectedConversations != 0
+            findItem(R.id.move_to_group)?.isVisible =
+                state.page is Inbox && selectedConversations != 0
             findItem(R.id.archive)?.isVisible =
                 state.page is Inbox && selectedConversations != 0
             findItem(R.id.unarchive)?.isVisible =
@@ -596,10 +611,23 @@ class MainActivity : QkThemedActivity(), MainView {
         } ?: false
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        if (item.itemId == R.id.texto_settings_menu) {
-            val anchor = binding.toolbar.findViewById<View>(R.id.texto_settings_menu) ?: binding.toolbar
-            dev.texto.privacy.TextoOverflowMenu.show(this, anchor)
-        } else optionsItemIntent.onNext(item.itemId)
+        when (item.itemId) {
+            R.id.texto_settings_menu -> {
+                val anchor = binding.toolbar.findViewById<View>(R.id.texto_settings_menu) ?: binding.toolbar
+                dev.texto.privacy.TextoOverflowMenu.show(this, anchor)
+            }
+            R.id.move_to_group -> {
+                val ids = lastSelectedThreadIds.toList()
+                if (ids.isNotEmpty()) {
+                    dev.texto.privacy.ThreadActions.showBatchMoveToGroupDialog(this, ids) {
+                        conversationsAdapter.clearSelection()
+                        conversationsAdapter.refreshGroupFilter()
+                        binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups, force = true)
+                    }
+                }
+            }
+            else -> optionsItemIntent.onNext(item.itemId)
+        }
         return true
     }
 

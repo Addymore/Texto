@@ -1,5 +1,20 @@
 [
   {
+    "versionCode": 2351,
+    "versionName": "1.8.7",
+    "added": [
+      "Drag-to-reorder SMS group card tabs by sliding one tab on top of another.",
+      "Delete and restore groups (built-in and custom) without losing messages or manual assignments.",
+      "Per-group Mark all read, Mute/Unmute notifications, and batch Move to group in multi-select mode."
+    ],
+    "improved": [
+      "OTP Copy button on notifications now appears even when the app or lockscreen is locked.",
+      "Upgraded targetSdk to Android 14 (API 34), migrated to ViewModelProvider, added DiffUtil for filtered tabs, closed background Realm handles, and skipped redundant cold-start writes."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
     "versionCode": 2350,
     "versionName": "1.8.6",
     "added": [
