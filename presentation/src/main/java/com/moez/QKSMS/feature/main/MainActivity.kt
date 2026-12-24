@@ -167,14 +167,28 @@ class MainActivity : QkThemedActivity(), MainView {
         binding.textoReachable.onPrivatePull = { dev.texto.privacy.PrivacyGate.pullDown(this) }
         binding.textoGroupTabs.onGroupSelected = { groupId ->
             conversationsAdapter.clearSelection()
-            val currentInbox = lastInboxData
-            if (currentInbox != null) {
-                conversationsAdapter.setConversationsSource(currentInbox, groupId)
-            }
-            binding.empty.text = if (groupId == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
-                getString(R.string.inbox_empty_text)
+            if (binding.textoGroupTabs.section == dev.texto.privacy.SmsGroupStore.GroupSection.ARCHIVED) {
+                lastArchivedGroupId = groupId
+                val currentArchived = lastArchivedData
+                if (currentArchived != null) {
+                    conversationsAdapter.setConversationsSource(currentArchived, groupId)
+                }
+                binding.empty.text = if (groupId == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
+                    getString(R.string.archived_empty_text)
+                } else {
+                    "No archived conversations in ${dev.texto.privacy.SmsGroups.groupName(this, groupId)}"
+                }
             } else {
-                "No conversations in ${dev.texto.privacy.SmsGroups.groupName(this, groupId)}"
+                lastInboxGroupId = groupId
+                val currentInbox = lastInboxData
+                if (currentInbox != null) {
+                    conversationsAdapter.setConversationsSource(currentInbox, groupId)
+                }
+                binding.empty.text = if (groupId == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
+                    getString(R.string.inbox_empty_text)
+                } else {
+                    "No conversations in ${dev.texto.privacy.SmsGroups.groupName(this, groupId)}"
+                }
             }
         }
         binding.textoGroupTabs.onGroupsChanged = {
@@ -272,6 +286,7 @@ class MainActivity : QkThemedActivity(), MainView {
             binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups, force = true)
             binding.textoNavigation.rebuild()
             binding.textoNavigation.isVisible = !searchVisible && dev.texto.privacy.BottomNavigation.enabled(this)
+            dev.texto.privacy.GitHubUpdater.checkIfDue(this)
         }
     }
 
@@ -295,6 +310,9 @@ class MainActivity : QkThemedActivity(), MainView {
 
     private var searchVisible = false
     private var lastInboxData: io.realm.RealmResults<dev.octoshrimpy.quik.model.Conversation>? = null
+    private var lastArchivedData: io.realm.RealmResults<dev.octoshrimpy.quik.model.Conversation>? = null
+    private var lastInboxGroupId: String = dev.texto.privacy.SmsClassifier.GROUP_ALL
+    private var lastArchivedGroupId: String = dev.texto.privacy.SmsClassifier.GROUP_ALL
     private var lastGroupCounts: Map<String, Int> = emptyMap()
     private var lastUnreadGroups: Set<String> = emptySet()
     private var lastSelectedThreadIds: List<Long> = emptyList()
@@ -306,7 +324,7 @@ class MainActivity : QkThemedActivity(), MainView {
         }
 
         binding.textoHeader.isVisible = state.page !is Searching && resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
-        binding.textoGroupTabs.isVisible = state.page is Inbox && dev.texto.privacy.SmsGroups.tabsVisible(this)
+        binding.textoGroupTabs.isVisible = (state.page is Inbox || state.page is Archived) && dev.texto.privacy.SmsGroups.tabsVisible(this)
         searchVisible = state.page is Searching
         binding.textoNavigation.isVisible = !searchVisible && dev.texto.privacy.BottomNavigation.enabled(this)
         binding.textoNavigation.select(0)
@@ -347,7 +365,7 @@ class MainActivity : QkThemedActivity(), MainView {
             findItem(R.id.select_all)?.isVisible =
                 (conversationsAdapter.itemCount > 1) && selectedConversations != 0
             findItem(R.id.move_to_group)?.isVisible =
-                state.page is Inbox && selectedConversations != 0
+                (state.page is Inbox || state.page is Archived) && selectedConversations != 0
             findItem(R.id.archive)?.isVisible =
                 state.page is Inbox && selectedConversations != 0
             findItem(R.id.unarchive)?.isVisible =
@@ -388,11 +406,27 @@ class MainActivity : QkThemedActivity(), MainView {
                 if (binding.recyclerView.adapter !== conversationsAdapter)
                     binding.recyclerView.adapter = conversationsAdapter
                 lastInboxData = state.page.data
+                if (binding.textoGroupTabs.section != dev.texto.privacy.SmsGroupStore.GroupSection.MAIN) {
+                    binding.textoGroupTabs.section = dev.texto.privacy.SmsGroupStore.GroupSection.MAIN
+                    binding.textoGroupTabs.selectGroup(lastInboxGroupId, notify = false)
+                }
+                val visibleTabs = dev.texto.privacy.SmsGroups.tabsForSection(
+                    this,
+                    dev.texto.privacy.SmsGroupStore.GroupSection.MAIN,
+                    lastGroupCounts
+                )
                 val selectedGroup = if (dev.texto.privacy.SmsGroups.tabsVisible(this)) {
-                    binding.textoGroupTabs.currentGroupId()
+                    val cur = binding.textoGroupTabs.currentGroupId()
+                    if (visibleTabs.any { it.id == cur }) cur
+                    else {
+                        val fallback = visibleTabs.firstOrNull()?.id ?: dev.texto.privacy.SmsClassifier.GROUP_ALL
+                        binding.textoGroupTabs.selectGroup(fallback, notify = false)
+                        fallback
+                    }
                 } else {
                     dev.texto.privacy.SmsClassifier.GROUP_ALL
                 }
+                lastInboxGroupId = selectedGroup
                 conversationsAdapter.setConversationsSource(state.page.data, selectedGroup)
                 binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups)
                 itemTouchHelper.attachToRecyclerView(binding.recyclerView)
@@ -419,13 +453,40 @@ class MainActivity : QkThemedActivity(), MainView {
                 }
                 if (binding.recyclerView.adapter !== conversationsAdapter)
                     binding.recyclerView.adapter = conversationsAdapter
+                lastArchivedData = state.page.data
+                if (binding.textoGroupTabs.section != dev.texto.privacy.SmsGroupStore.GroupSection.ARCHIVED) {
+                    binding.textoGroupTabs.section = dev.texto.privacy.SmsGroupStore.GroupSection.ARCHIVED
+                    binding.textoGroupTabs.selectGroup(lastArchivedGroupId, notify = false)
+                }
+                val visibleTabs = dev.texto.privacy.SmsGroups.tabsForSection(
+                    this,
+                    dev.texto.privacy.SmsGroupStore.GroupSection.ARCHIVED,
+                    lastGroupCounts
+                )
+                val selectedGroup = if (dev.texto.privacy.SmsGroups.tabsVisible(this)) {
+                    val cur = binding.textoGroupTabs.currentGroupId()
+                    if (visibleTabs.any { it.id == cur }) cur
+                    else {
+                        val fallback = visibleTabs.firstOrNull()?.id ?: dev.texto.privacy.SmsClassifier.GROUP_ALL
+                        binding.textoGroupTabs.selectGroup(fallback, notify = false)
+                        fallback
+                    }
+                } else {
+                    dev.texto.privacy.SmsClassifier.GROUP_ALL
+                }
+                lastArchivedGroupId = selectedGroup
                 conversationsAdapter.setConversationsSource(
                     state.page.data,
-                    dev.texto.privacy.SmsClassifier.GROUP_ALL,
-                    reportCounts = false
+                    selectedGroup,
+                    reportCounts = true
                 )
+                binding.textoGroupTabs.render(lastGroupCounts, lastUnreadGroups)
                 itemTouchHelper.attachToRecyclerView(null)
-                binding.empty.setText(R.string.archived_empty_text)
+                binding.empty.text = if (selectedGroup == dev.texto.privacy.SmsClassifier.GROUP_ALL) {
+                    getString(R.string.archived_empty_text)
+                } else {
+                    "No archived conversations in ${dev.texto.privacy.SmsGroups.groupName(this, selectedGroup)}"
+                }
             }
 
             else -> {}

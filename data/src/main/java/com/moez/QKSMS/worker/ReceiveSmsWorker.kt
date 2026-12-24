@@ -120,6 +120,46 @@ class ReceiveSmsWorker(appContext: Context, workerParams: WorkerParameters)
             return Result.failure(inputData)
         }
 
+        // Respect group destination (archived or hidden/vault group lists) for incoming messages
+        val incomingAddresses = conversation.recipients
+            .mapNotNull { it.address.takeIf(String::isNotBlank) }
+            .ifEmpty { listOfNotNull(message.address.takeIf(String::isNotBlank)) }
+        val hasContact = conversation.recipients.any { it.contact != null }
+        val groupSection = dev.texto.privacy.SmsGroupStore.resolveIncomingSection(
+            context = applicationContext,
+            threadId = conversation.id,
+            addresses = incomingAddresses,
+            title = conversation.getTitle(),
+            snippet = message.getText().ifBlank { conversation.snippet.orEmpty() },
+            hasContact = hasContact
+        )
+        if (groupSection == dev.texto.privacy.SmsGroupStore.GroupSection.HIDDEN) {
+            io.realm.Realm.getDefaultInstance().use { r ->
+                r.executeTransaction {
+                    val managed = r.where(dev.octoshrimpy.quik.model.Conversation::class.java)
+                        .equalTo("id", conversation.id)
+                        .findFirst()
+                    if (managed != null) {
+                        managed.textoLocked = true
+                        managed.archived = true
+                    }
+                }
+            }
+            notificationManager.cancel(conversation.id.toInt())
+            shortcutManager.updateShortcuts()
+            updateBadge.execute(Unit)
+            return Result.success()
+        }
+        if (groupSection == dev.texto.privacy.SmsGroupStore.GroupSection.ARCHIVED) {
+            if (!conversation.archived) {
+                conversationRepo.markArchived(conversation.id)
+            }
+            notificationManager.cancel(conversation.id.toInt())
+            shortcutManager.updateShortcuts()
+            updateBadge.execute(Unit)
+            return Result.success()
+        }
+
         // unarchive conversation if necessary
         if (conversation.archived) {
             Timber.v("conversation unarchived")

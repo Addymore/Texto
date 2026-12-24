@@ -38,7 +38,7 @@ object TextoAppearance {
             cornerRadius = radius * context.resources.displayMetrics.density
             if (fills.size > 1) { orientation = when(p.getString("gradient_direction","diagonal")) { "vertical" -> GradientDrawable.Orientation.TOP_BOTTOM; "horizontal" -> GradientDrawable.Orientation.LEFT_RIGHT; else -> GradientDrawable.Orientation.TL_BR }; colors = fills }
             else setColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_activated), intArrayOf()), intArrayOf(androidx.core.graphics.ColorUtils.blendARGB(base,accentColor,.24f), if(selected) androidx.core.graphics.ColorUtils.blendARGB(base,accentColor,.24f) else fills[0])))
-            if (finish in listOf("outlined", "tonal", "glass", "amoled", "bold")) setStroke((context.resources.displayMetrics.density * if(finish == "bold") 2 else 1).toInt().coerceAtLeast(1), androidx.core.graphics.ColorUtils.blendARGB(base, accentColor, if(finish == "tonal") .18f else .4f))
+            if (finish in listOf("outlined", "tonal", "tinted", "glass", "amoled", "oled_tinted", "bold")) setStroke((context.resources.displayMetrics.density * if(finish == "bold") 2 else 1).toInt().coerceAtLeast(1), androidx.core.graphics.ColorUtils.blendARGB(base, accentColor, if(finish == "tonal" || finish == "tinted") .18f else if(finish == "oled_tinted") .32f else .4f))
             p.getString("border_width","auto")?.toFloatOrNull()?.let { width -> setStroke((width.coerceIn(0f,3f)*context.resources.displayMetrics.density).toInt(),controlColor(context)) }
         }
         if (corners != null) shape.cornerRadii = corners
@@ -62,6 +62,7 @@ object TextoAppearance {
             "contrast" -> intArrayOf(if(dark) 0xFF111111.toInt() else Color.WHITE)
             "glass" -> intArrayOf(blend(Color.WHITE, if(dark) .06f else .55f))
             "amoled" -> intArrayOf(if(dark) Color.BLACK else Color.WHITE)
+            "oled_tinted" -> intArrayOf(if(dark) androidx.core.graphics.ColorUtils.blendARGB(Color.BLACK, accentColor, .10f) else blend(accentColor, .05f))
             "tinted", "tonal" -> intArrayOf(blend(accentColor, if(dark) .16f else .08f))
             else -> intArrayOf(base)
         }

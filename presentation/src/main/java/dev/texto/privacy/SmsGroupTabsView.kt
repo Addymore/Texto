@@ -3,7 +3,6 @@ package dev.texto.privacy
 import android.app.Activity
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -26,17 +25,19 @@ import androidx.recyclerview.widget.RecyclerView
 import java.util.Collections
 
 /**
- * Horizontal card-styled SMS group tab strip positioned directly below the "Texto" header.
- * Supports:
- * - Dragging any group tab horizontally onto another tab to sort/reorder live
- * - Tap an active tab (or Manage) for group actions: Mark all read, Mute/Unmute, Rename, Delete, Restore
- * - "+ Group" trailing card to create custom groups on the fly
+ * Horizontal card-styled SMS group tab strip used across Inbox (MAIN), Archive (ARCHIVED),
+ * and Private Vault (HIDDEN) with identical layout and interactions:
+ * - Long-press & slide any group card horizontally onto another tab to reorder live
+ * - Long-press & release (without dragging) OR tap the active tab to open Group Actions:
+ *   Move group to Archive / Private Vault / Inbox, Mark all read, Mute/Unmute, Hide/Show "All" tab,
+ *   Carrier & Ads filter toggle, Rename, Delete, Restore
  */
 class SmsGroupTabsView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : FrameLayout(context, attrs) {
 
+    var section: SmsGroupStore.GroupSection = SmsGroupStore.GroupSection.MAIN
     var onGroupSelected: ((String) -> Unit)? = null
     var onGroupsChanged: (() -> Unit)? = null
     var onMarkGroupRead: ((String) -> Unit)? = null
@@ -45,7 +46,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
     private fun dp(v: Int) = (v * d).toInt()
 
     private sealed class TabItem {
-        data class Group(val tab: SmsGroups.GroupTab) : TabItem()
+        data class Group(val tab: SmsGroupStore.GroupTab) : TabItem()
         object AddNew : TabItem()
         data class RestoreChip(val count: Int) : TabItem()
     }
@@ -55,6 +56,9 @@ class SmsGroupTabsView @JvmOverloads constructor(
     private var currentCounts: Map<String, Int> = emptyMap()
     private var currentUnread: Set<String> = emptySet()
     private val items = ArrayList<TabItem>()
+
+    private var dragMoved = false
+    private var draggedTab: SmsGroupStore.GroupTab? = null
 
     private val recyclerView = RecyclerView(context).apply {
         layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
@@ -76,7 +80,6 @@ class SmsGroupTabsView @JvmOverloads constructor(
             val pos = vh.adapterPosition
             if (pos == RecyclerView.NO_POSITION) return 0
             val item = items.getOrNull(pos) as? TabItem.Group ?: return 0
-            // Keep "All" pinned at position 0; every other built-in & custom group can slide to reorder
             if (item.tab.id == SmsClassifier.GROUP_ALL) return 0
             return makeMovementFlags(ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT, 0)
         }
@@ -93,6 +96,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
             val toItem = items.getOrNull(to) as? TabItem.Group ?: return false
             if (fromItem.tab.id == SmsClassifier.GROUP_ALL || toItem.tab.id == SmsClassifier.GROUP_ALL) return false
 
+            dragMoved = true
             Collections.swap(items, from, to)
             tabAdapter.notifyItemMoved(from, to)
             viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -106,6 +110,9 @@ class SmsGroupTabsView @JvmOverloads constructor(
         override fun onSelectedChanged(viewHolder: RecyclerView.ViewHolder?, actionState: Int) {
             super.onSelectedChanged(viewHolder, actionState)
             if (actionState == ItemTouchHelper.ACTION_STATE_DRAG && viewHolder != null) {
+                dragMoved = false
+                val pos = viewHolder.adapterPosition
+                draggedTab = (items.getOrNull(pos) as? TabItem.Group)?.tab
                 viewHolder.itemView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 viewHolder.itemView.animate()
                     .scaleX(1.06f)
@@ -126,6 +133,20 @@ class SmsGroupTabsView @JvmOverloads constructor(
                 .setDuration(120L)
                 .start()
             viewHolder.itemView.elevation = 2f * d
+
+            // Long-press without sliding opens Group Actions (Hide / Move to Archive / Vault / etc.)
+            val tab = draggedTab
+            val wasMoved = dragMoved
+            draggedTab = null
+            dragMoved = false
+            if (tab != null && !wasMoved) {
+                post {
+                    val activity = findActivity() ?: return@post
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        showGroupActionsDialog(activity, tab)
+                    }
+                }
+            }
         }
 
         override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {}
@@ -156,11 +177,11 @@ class SmsGroupTabsView @JvmOverloads constructor(
         currentCounts = counts
         currentUnread = unreadGroups
 
-        val tabs = SmsGroups.allTabs(context)
+        val tabs = SmsGroups.tabsForSection(context, section, counts)
         val deleted = SmsGroups.deletedGroups(context)
         val muted = SmsGroups.mutedGroups(context)
         if (tabs.none { it.id == selectedGroupId }) {
-            selectedGroupId = SmsClassifier.GROUP_ALL
+            selectedGroupId = tabs.firstOrNull()?.id ?: SmsClassifier.GROUP_ALL
             onGroupSelected?.invoke(selectedGroupId)
         }
 
@@ -172,14 +193,25 @@ class SmsGroupTabsView @JvmOverloads constructor(
             p.getString("border_width", "auto"),
             resources.configuration.uiMode
         )
-        val key = listOf(tabs, deleted.size, muted, selectedGroupId, counts, unreadGroups, appearanceSig)
+        val key = listOf(
+            section,
+            tabs,
+            deleted.size,
+            muted,
+            selectedGroupId,
+            counts,
+            unreadGroups,
+            SmsGroups.showAllTab(context),
+            SmsGroups.carrierAdsEnabled(context),
+            appearanceSig
+        )
         if (!force && lastRenderKey == key) return
         lastRenderKey = key
 
         items.clear()
         tabs.forEach { items.add(TabItem.Group(it)) }
         items.add(TabItem.AddNew)
-        if (deleted.isNotEmpty()) {
+        if (section == SmsGroupStore.GroupSection.MAIN && deleted.isNotEmpty()) {
             items.add(TabItem.RestoreChip(deleted.size))
         }
         tabAdapter.notifyDataSetChanged()
@@ -336,10 +368,21 @@ class SmsGroupTabsView @JvmOverloads constructor(
                                 recyclerView.smoothScrollToPosition(targetPos)
                             }
                         } else {
-                            // Tapping the already-selected tab opens practical group tools
                             val activity = findActivity() ?: return@setOnClickListener
                             showGroupActionsDialog(activity, tab)
                         }
+                    }
+
+                    // "All" isn't draggable, so attach direct long-click to open Group Actions (e.g. Hide "All" tab)
+                    if (tab.id == SmsClassifier.GROUP_ALL) {
+                        holder.card.setOnLongClickListener { v ->
+                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            val activity = findActivity() ?: return@setOnLongClickListener true
+                            showGroupActionsDialog(activity, tab)
+                            true
+                        }
+                    } else {
+                        holder.card.setOnLongClickListener(null)
                     }
                 }
 
@@ -352,10 +395,11 @@ class SmsGroupTabsView @JvmOverloads constructor(
                     holder.labelView.text = "+ Group"
                     holder.labelView.setTypeface(holder.labelView.typeface, Typeface.BOLD)
                     holder.labelView.setTextColor(control)
+                    holder.card.setOnLongClickListener(null)
                     holder.card.setOnClickListener { v ->
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         val activity = findActivity() ?: return@setOnClickListener
-                        showCreateGroupDialog(activity) { created ->
+                        showCreateGroupDialog(activity, section) { created ->
                             selectedGroupId = created.id
                             lastRenderKey = null
                             onGroupSelected?.invoke(created.id)
@@ -373,6 +417,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
                     holder.labelView.text = "Restore (${item.count})"
                     holder.labelView.setTypeface(holder.labelView.typeface, Typeface.BOLD)
                     holder.labelView.setTextColor(control)
+                    holder.card.setOnLongClickListener(null)
                     holder.card.setOnClickListener { v ->
                         v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                         val activity = findActivity() ?: return@setOnClickListener
@@ -383,9 +428,10 @@ class SmsGroupTabsView @JvmOverloads constructor(
         }
     }
 
-    private fun showGroupActionsDialog(activity: Activity, tab: SmsGroups.GroupTab) {
+    private fun showGroupActionsDialog(activity: Activity, tab: SmsGroupStore.GroupTab) {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         val hasUnread = tab.id in currentUnread
+        val currentSec = SmsGroups.sectionForGroup(activity, tab.id)
 
         if (hasUnread) {
             actions += "Mark all read in ${tab.name}" to {
@@ -395,6 +441,43 @@ class SmsGroupTabsView @JvmOverloads constructor(
         }
 
         if (tab.id != SmsClassifier.GROUP_ALL) {
+            if (currentSec != SmsGroupStore.GroupSection.ARCHIVED) {
+                actions += "Move \"${tab.name}\" to Archive (auto-archive new SMS)" to {
+                    SmsGroups.moveGroupToSection(activity, tab.id, SmsGroupStore.GroupSection.ARCHIVED) {
+                        if (selectedGroupId == tab.id) {
+                            selectedGroupId = SmsGroups.defaultSelectedGroup(activity, section, currentCounts)
+                            onGroupSelected?.invoke(selectedGroupId)
+                        }
+                        lastRenderKey = null
+                        onGroupsChanged?.invoke()
+                    }
+                }
+            }
+            if (currentSec != SmsGroupStore.GroupSection.HIDDEN) {
+                actions += "Hide \"${tab.name}\" in Private Vault (auto-hide new SMS)" to {
+                    SmsGroups.moveGroupToSection(activity, tab.id, SmsGroupStore.GroupSection.HIDDEN) {
+                        if (selectedGroupId == tab.id) {
+                            selectedGroupId = SmsGroups.defaultSelectedGroup(activity, section, currentCounts)
+                            onGroupSelected?.invoke(selectedGroupId)
+                        }
+                        lastRenderKey = null
+                        onGroupsChanged?.invoke()
+                    }
+                }
+            }
+            if (currentSec != SmsGroupStore.GroupSection.MAIN) {
+                actions += "Move \"${tab.name}\" back to Inbox" to {
+                    SmsGroups.moveGroupToSection(activity, tab.id, SmsGroupStore.GroupSection.MAIN) {
+                        if (selectedGroupId == tab.id) {
+                            selectedGroupId = SmsGroups.defaultSelectedGroup(activity, section, currentCounts)
+                            onGroupSelected?.invoke(selectedGroupId)
+                        }
+                        lastRenderKey = null
+                        onGroupsChanged?.invoke()
+                    }
+                }
+            }
+
             val muted = SmsGroups.isGroupMuted(activity, tab.id)
             actions += (if (muted) "Unmute notifications for ${tab.name}" else "Mute notifications for ${tab.name}") to {
                 SmsGroups.setGroupMuted(activity, tab.id, !muted)
@@ -416,12 +499,12 @@ class SmsGroupTabsView @JvmOverloads constructor(
             actions += "Delete group" to {
                 TextoDialogs.builder(activity)
                     .setTitle("Delete \"${tab.name}\"?")
-                    .setMessage("Messages stay safe in All. You can restore this group anytime from Restore.")
+                    .setMessage("Messages stay safe. You can restore this group anytime from Restore.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Delete") { _, _ ->
                         SmsGroups.deleteGroup(activity, tab.id)
                         if (selectedGroupId == tab.id) {
-                            selectedGroupId = SmsClassifier.GROUP_ALL
+                            selectedGroupId = SmsGroups.defaultSelectedGroup(activity, section, currentCounts)
                             onGroupSelected?.invoke(selectedGroupId)
                         }
                         lastRenderKey = null
@@ -430,6 +513,24 @@ class SmsGroupTabsView @JvmOverloads constructor(
                     }
                     .show()
             }
+        }
+
+        val showAll = SmsGroups.showAllTab(activity)
+        actions += (if (showAll) "Hide \"All\" tab" else "Show \"All\" tab") to {
+            SmsGroups.setShowAllTab(activity, !showAll)
+            if (showAll && selectedGroupId == SmsClassifier.GROUP_ALL) {
+                selectedGroupId = SmsGroups.defaultSelectedGroup(activity, section, currentCounts)
+                onGroupSelected?.invoke(selectedGroupId)
+            }
+            lastRenderKey = null
+            onGroupsChanged?.invoke()
+        }
+
+        val carrierAdsOn = SmsGroups.carrierAdsEnabled(activity)
+        actions += (if (carrierAdsOn) "Turn off Carrier & Ads filter" else "Turn on Carrier & Ads filter") to {
+            SmsGroups.setCarrierAdsEnabled(activity, !carrierAdsOn)
+            lastRenderKey = null
+            onGroupsChanged?.invoke()
         }
 
         val deletedCount = SmsGroups.deletedGroups(activity).size
@@ -443,7 +544,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
             if (autoOn && selectedGroupId != SmsClassifier.GROUP_ALL &&
                 SmsGroups.customGroups(activity).none { it.id == selectedGroupId }
             ) {
-                selectedGroupId = SmsClassifier.GROUP_ALL
+                selectedGroupId = SmsGroups.defaultSelectedGroup(activity, section, currentCounts)
                 onGroupSelected?.invoke(selectedGroupId)
             }
             lastRenderKey = null
@@ -451,7 +552,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
         }
 
         actions += "Create custom group" to {
-            showCreateGroupDialog(activity) { created ->
+            showCreateGroupDialog(activity, section) { created ->
                 selectedGroupId = created.id
                 lastRenderKey = null
                 onGroupSelected?.invoke(created.id)
@@ -467,7 +568,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
         }
 
         TextoDialogs.builder(activity)
-            .setTitle("${tab.name} · Drag tabs to reorder")
+            .setTitle("${tab.name} · Long-press & slide to reorder")
             .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
                 actions[which].second()
             }
@@ -506,7 +607,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
             .show()
     }
 
-    private fun showRenameGroupDialog(activity: Activity, tab: SmsGroups.GroupTab) {
+    private fun showRenameGroupDialog(activity: Activity, tab: SmsGroupStore.GroupTab) {
         val input = EditText(activity).apply {
             setText(tab.name)
             setSelection(tab.name.length)
@@ -540,7 +641,11 @@ class SmsGroupTabsView @JvmOverloads constructor(
     }
 
     companion object {
-        fun showCreateGroupDialog(activity: Activity, onCreated: (SmsGroups.GroupTab) -> Unit) {
+        fun showCreateGroupDialog(
+            activity: Activity,
+            initialSection: SmsGroupStore.GroupSection = SmsGroupStore.GroupSection.MAIN,
+            onCreated: (SmsGroupStore.GroupTab) -> Unit
+        ) {
             val d = activity.resources.displayMetrics.density
             val input = EditText(activity).apply {
                 hint = "e.g. Work, Family, VIP"
@@ -556,7 +661,7 @@ class SmsGroupTabsView @JvmOverloads constructor(
                 .setView(wrap)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Create") { _, _ ->
-                    val created = SmsGroups.createCustomGroup(activity, input.text.toString())
+                    val created = SmsGroups.createCustomGroup(activity, input.text.toString(), initialSection)
                     if (created != null) {
                         onCreated(created)
                     } else {

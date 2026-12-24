@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.8 — 24 December 2026
+
+- Added **Archive & Hide (Private Vault) for entire SMS groups**: long-press any group tab (or tap the active tab) to move an entire group to **Archive** or **Private Vault** — keeping the exact same card-tab group layout in Inbox, Archive, and Private Vault, and automatically routing new incoming messages for that group into its archived or hidden section.
+- Added **Group tabs in Archive and Private Vault** so archived and locked conversations can be browsed, filtered, muted, marked read, and organized by group just like the main inbox.
+- Added an option to **hide or show the `"All"` group tab** (available from Group Actions, Settings → Inbox & Groups, and Themes → Navigation & groups).
+- Added an offline **Carrier & Ads** auto-filter (`SmsClassifier`) that detects carrier/telecom promotional blasts, USSD bundle offers, and ad campaigns while keeping Mobile Money/Banking in Finance and OTPs in Codes.
+- Added a built-in **GitHub Release Auto-Updater** (`GitHubUpdater`) that checks `Addymore/Texto` releases (daily or on demand from Settings/About) and offers one-tap in-app APK download & install.
+- Reorganized **Settings** into 6 clean, non-redundant sections (removing duplicate Theme/Black/Text-size rows) and cleaned up **Themes** by removing the duplicate `Accent tint` finish, adding an **OLED tinted** card finish, and hiding irrelevant card/gradient sub-options dynamically.
+
 ## 1.8.7 — 23 December 2026
 
 - Added **drag-to-reorder SMS group tabs**: long-press and slide any group card tab on top of another to reorder tabs smoothly in real time.

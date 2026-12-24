@@ -108,6 +108,16 @@ class SettingsController : QkController<SettingsControllerBinding, SettingsView,
             id = R.id.textoNavigationSettings; text = "Themes, cards & navigation"; isAllCaps = false
             setOnClickListener { activity?.let { it.startActivity(android.content.Intent(it, dev.texto.privacy.ThemesActivity::class.java)) } }
         })
+        binding.preferences.addView(com.google.android.material.button.MaterialButton(binding.root.context).apply {
+            setIconResource(R.drawable.ic_message_black_24dp)
+            id = R.id.textoGroupsSettings; text = "SMS groups & carrier ads"; isAllCaps = false
+            setOnClickListener { activity?.let { showGroupsSettingsDialog(it) } }
+        })
+        binding.preferences.addView(com.google.android.material.button.MaterialButton(binding.root.context).apply {
+            setIconResource(R.drawable.ic_sync_black_24dp)
+            id = R.id.textoUpdatesSettings; text = "App updates (GitHub)"; isAllCaps = false
+            setOnClickListener { activity?.let { showUpdatesDialog(it) } }
+        })
         dev.texto.privacy.TextoAppearance.styleSettingsCard(dialing)
         binding.preferences.layoutTransition = null
         listOf(binding.textoPrivacySettings, binding.textoContactsSettings, binding.textoBinSettings).forEach {
@@ -139,12 +149,12 @@ class SettingsController : QkController<SettingsControllerBinding, SettingsView,
             "gradient" -> "Aurora gradient"
             "glass" -> "Frosted glass"
             "amoled" -> "AMOLED outline"
+            "oled_tinted" -> "OLED tinted"
             "pastel" -> "Pastel"
             "duotone" -> "Two-tone"
             "bold" -> "Bold outline"
             "contrast" -> "High contrast"
             "outlined" -> "Outlined"
-            "tinted" -> "Accent tint"
             "neutral" -> "Neutral"
             else -> "Tonal cards"
         }
@@ -153,9 +163,87 @@ class SettingsController : QkController<SettingsControllerBinding, SettingsView,
             "Themes, cards & navigation  ·  ${preset ?: finish}"
         binding.preferences.findViewById<com.google.android.material.button.MaterialButton>(R.id.textoDialingSettings)?.text =
             dev.texto.privacy.PhoneDialing.summary(ctx)
+        val groupState = buildList {
+            if (!dev.texto.privacy.SmsGroups.tabsVisible(ctx)) add("Tabs hidden")
+            else {
+                if (dev.texto.privacy.SmsGroups.autoEnabled(ctx)) add("Auto")
+                if (dev.texto.privacy.SmsGroups.carrierAdsEnabled(ctx)) add("Carrier ads")
+                if (!dev.texto.privacy.SmsGroups.showAllTab(ctx)) add("No 'All' tab")
+            }
+        }.ifEmpty { listOf("Manual") }.joinToString(" · ")
+        binding.preferences.findViewById<com.google.android.material.button.MaterialButton>(R.id.textoGroupsSettings)?.text =
+            "SMS groups & carrier ads  ·  $groupState"
+        val autoUpdate = if (dev.texto.privacy.GitHubUpdater.autoCheckEnabled(ctx)) "Auto-check on" else "Manual"
+        binding.preferences.findViewById<com.google.android.material.button.MaterialButton>(R.id.textoUpdatesSettings)?.text =
+            "App updates (GitHub)  ·  v${BuildConfig.VERSION_NAME} · $autoUpdate"
         val policy = dev.texto.privacy.TextoPolicy(ctx)
         binding.textoPrivacySettings.text =
             "Privacy & protection  ·  ${if (policy.hasPin()) "PIN active" else "Set up PIN"}"
+    }
+
+    private fun showGroupsSettingsDialog(host: android.app.Activity) {
+        val tabsOn = dev.texto.privacy.SmsGroups.tabsVisible(host)
+        val showAll = dev.texto.privacy.SmsGroups.showAllTab(host)
+        val autoOn = dev.texto.privacy.SmsGroups.autoEnabled(host)
+        val carrierOn = dev.texto.privacy.SmsGroups.carrierAdsEnabled(host)
+        val deletedCount = dev.texto.privacy.SmsGroups.deletedGroups(host).size
+
+        val options = mutableListOf<Pair<String, () -> Unit>>(
+            (if (tabsOn) "Hide group tabs bar" else "Show group tabs bar") to {
+                dev.texto.privacy.SmsGroups.setTabsVisible(host, !tabsOn)
+                updateTextoSummaries()
+            },
+            (if (showAll) "Hide \"All\" group tab" else "Show \"All\" group tab") to {
+                dev.texto.privacy.SmsGroups.setShowAllTab(host, !showAll)
+                updateTextoSummaries()
+            },
+            (if (autoOn) "Disable automatic smart groups" else "Enable automatic smart groups") to {
+                dev.texto.privacy.SmsGroups.setAutoEnabled(host, !autoOn)
+                updateTextoSummaries()
+            },
+            (if (carrierOn) "Disable Carrier & Ads auto-filter" else "Enable Carrier & Ads auto-filter") to {
+                dev.texto.privacy.SmsGroups.setCarrierAdsEnabled(host, !carrierOn)
+                updateTextoSummaries()
+            }
+        )
+        if (deletedCount > 0) {
+            options += "Restore all deleted groups ($deletedCount)" to {
+                dev.texto.privacy.SmsGroups.restoreAllDeletedGroups(host)
+                android.widget.Toast.makeText(host, "Restored all deleted groups", android.widget.Toast.LENGTH_SHORT).show()
+                updateTextoSummaries()
+            }
+        }
+        options += "Reset manual group assignments" to {
+            dev.texto.privacy.SmsGroups.clearAllManualAssignments(host)
+            android.widget.Toast.makeText(host, "Manual group assignments reset", android.widget.Toast.LENGTH_SHORT).show()
+        }
+
+        dev.texto.privacy.TextoDialogs.builder(host)
+            .setTitle("SMS groups & carrier ads")
+            .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showUpdatesDialog(host: android.app.Activity) {
+        val autoOn = dev.texto.privacy.GitHubUpdater.autoCheckEnabled(host)
+        val items = arrayOf(
+            "Check for updates now (GitHub)",
+            if (autoOn) "Turn off automatic daily update checks" else "Turn on automatic daily update checks"
+        )
+        dev.texto.privacy.TextoDialogs.builder(host)
+            .setTitle("App updates · v${BuildConfig.VERSION_NAME}")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> dev.texto.privacy.GitHubUpdater.checkNow(host, silent = false)
+                    1 -> {
+                        dev.texto.privacy.GitHubUpdater.setAutoCheckEnabled(host, !autoOn)
+                        updateTextoSummaries()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     override fun onAttach(view: View) {

@@ -1,0 +1,6 @@
+- Long-press any SMS group tab to move the entire group to Archive or Private Vault, automatically routing new incoming messages there.
+- Added the same SMS group card tabs to Archive and Private Vault.
+- Added an option to hide/disable the "All" group tab.
+- Added an offline Carrier & Ads filter for telecom promotions and bundle ads.
+- Added GitHub Release auto-update checks and in-app APK updates.
+- Reorganized Settings into 6 clean sections and deduplicated Themes options (plus new OLED tinted card finish).

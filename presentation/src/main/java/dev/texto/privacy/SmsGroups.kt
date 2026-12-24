@@ -1,83 +1,73 @@
 package dev.texto.privacy
 
+import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import dev.octoshrimpy.quik.model.Conversation
+import io.realm.Realm
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
- * Manages automatic SMS classification, custom user groups, drag-to-reorder tab order,
- * soft-delete & restore for both built-in and custom groups, per-group notification mute,
- * and single/batch manual assignments with an O(1) cached snapshot.
+ * Presentation facade over SmsGroupStore for automatic SMS classification, custom groups,
+ * drag-to-reorder tab order, soft-delete & restore, per-group mute, "All" tab visibility,
+ * carrier ads filter, and moving entire groups between Inbox (MAIN), Archive (ARCHIVED),
+ * and Private Vault (HIDDEN).
  */
 object SmsGroups {
 
-    data class GroupTab(
-        val id: String,
-        val name: String,
-        val isCustom: Boolean
-    )
-
-    private data class Snapshot(
-        val rev: Int,
-        val autoEnabled: Boolean,
-        val customGroups: List<GroupTab>,
-        val deletedBuiltIns: Set<String>,
-        val deletedCustoms: List<GroupTab>,
-        val tabOrder: List<String>,
-        val mutedGroups: Set<String>,
-        val manualBySender: Map<String, String>,
-        val manualByThread: Map<Long, String>
-    )
-
-    private const val KEY_AUTO_ENABLED = "sms_groups_auto_enabled"
-    private const val KEY_TABS_VISIBLE = "sms_groups_tabs_visible"
-    private const val KEY_CUSTOM_GROUPS = "sms_groups_custom_v1"
-    private const val KEY_DELETED_BUILTINS = "sms_groups_deleted_builtins_v1"
-    private const val KEY_DELETED_CUSTOMS = "sms_groups_deleted_customs_v1"
-    private const val KEY_TAB_ORDER = "sms_groups_order_v1"
-    private const val KEY_MUTED_GROUPS = "sms_groups_muted_v1"
-    private const val KEY_MANUAL_SENDERS = "sms_groups_manual_senders_v1"
-    private const val KEY_MANUAL_THREADS = "sms_groups_manual_threads_v1"
-
-    @Volatile var revision: Int = 1
-        private set
-
-    @Volatile private var cached: Snapshot? = null
-
-    val builtInTabs: List<GroupTab> = listOf(
-        GroupTab(SmsClassifier.GROUP_ALL, "All", false),
-        GroupTab(SmsClassifier.GROUP_PERSONAL, "Personal", false),
-        GroupTab(SmsClassifier.GROUP_FINANCE, "Finance", false),
-        GroupTab(SmsClassifier.GROUP_OTP, "Codes", false),
-        GroupTab(SmsClassifier.GROUP_UPDATES, "Updates", false)
-    )
+    val builtInTabs: List<SmsGroupStore.GroupTab> get() = SmsGroupStore.builtInTabs
+    val revision: Int get() = SmsGroupStore.revision
 
     fun tabsVisible(context: Context): Boolean =
-        TextoAppearance.prefs(context).getBoolean(KEY_TABS_VISIBLE, true)
+        TextoAppearance.prefs(context).getBoolean(SmsGroupStore.KEY_TABS_VISIBLE, true)
 
     fun setTabsVisible(context: Context, visible: Boolean) {
-        TextoAppearance.prefs(context).edit().putBoolean(KEY_TABS_VISIBLE, visible).apply()
-        invalidate()
+        TextoAppearance.prefs(context).edit().putBoolean(SmsGroupStore.KEY_TABS_VISIBLE, visible).apply()
+        SmsGroupStore.invalidate()
     }
 
-    fun autoEnabled(context: Context): Boolean = snapshot(context).autoEnabled
+    fun showAllTab(context: Context): Boolean = SmsGroupStore.snapshot(context).showAllTab
+
+    fun setShowAllTab(context: Context, show: Boolean) {
+        TextoAppearance.prefs(context).edit().putBoolean(SmsGroupStore.KEY_SHOW_ALL_TAB, show).apply()
+        SmsGroupStore.invalidate()
+    }
+
+    fun autoEnabled(context: Context): Boolean = SmsGroupStore.snapshot(context).autoEnabled
 
     fun setAutoEnabled(context: Context, enabled: Boolean) {
-        TextoAppearance.prefs(context).edit().putBoolean(KEY_AUTO_ENABLED, enabled).apply()
-        invalidate()
+        TextoAppearance.prefs(context).edit().putBoolean(SmsGroupStore.KEY_AUTO_ENABLED, enabled).apply()
+        SmsGroupStore.invalidate()
     }
 
-    fun allTabs(context: Context): List<GroupTab> {
-        val snap = snapshot(context)
+    fun carrierAdsEnabled(context: Context): Boolean = SmsGroupStore.snapshot(context).carrierAdsEnabled
+
+    fun setCarrierAdsEnabled(context: Context, enabled: Boolean) {
+        TextoAppearance.prefs(context).edit().putBoolean(SmsGroupStore.KEY_CARRIER_ADS_ENABLED, enabled).apply()
+        SmsGroupStore.invalidate()
+    }
+
+    fun sectionForGroup(context: Context, groupId: String): SmsGroupStore.GroupSection =
+        SmsGroupStore.sectionForGroup(context, groupId)
+
+    /**
+     * Returns all active groups (regardless of section), ordered with "All" first.
+     */
+    fun allTabs(context: Context): List<SmsGroupStore.GroupTab> {
+        val snap = SmsGroupStore.snapshot(context)
         val activeBuiltIns = if (snap.autoEnabled) {
-            builtInTabs.drop(1).filterNot { it.id in snap.deletedBuiltIns }
+            builtInTabs.drop(1).filter { tab ->
+                (tab.id != SmsClassifier.GROUP_PROMOS || snap.carrierAdsEnabled) &&
+                    tab.id !in snap.deletedBuiltIns
+            }
         } else {
             emptyList()
         }
         val pool = (activeBuiltIns + snap.customGroups).associateBy { it.id }
-        val ordered = ArrayList<GroupTab>(pool.size + 1)
-        ordered.add(builtInTabs.first()) // "All" always pinned first
+        val ordered = ArrayList<SmsGroupStore.GroupTab>(pool.size + 1)
+        ordered.add(builtInTabs.first()) // "All"
 
         snap.tabOrder.forEach { id ->
             pool[id]?.let { ordered.add(it) }
@@ -89,50 +79,96 @@ object SmsGroups {
         return ordered
     }
 
-    fun assignableTabs(context: Context): List<GroupTab> =
+    /**
+     * Returns the visible tabs for a specific section (MAIN, ARCHIVED, HIDDEN).
+     * - Respects the "Show 'All' tab" setting (always keeps at least one tab if no other groups exist).
+     * - In MAIN: hides groups that have been moved to ARCHIVED or HIDDEN.
+     * - In ARCHIVED / HIDDEN: shows groups explicitly moved to that section PLUS any group that has
+     *   conversations in that section (so archived/locked threads stay filterable by group).
+     */
+    fun tabsForSection(
+        context: Context,
+        section: SmsGroupStore.GroupSection,
+        counts: Map<String, Int> = emptyMap()
+    ): List<SmsGroupStore.GroupTab> {
+        val snap = SmsGroupStore.snapshot(context)
+        val all = allTabs(context)
+        val nonAll = all.drop(1).filter { tab ->
+            val tabSection = snap.groupSections[tab.id] ?: SmsGroupStore.GroupSection.MAIN
+            when (section) {
+                SmsGroupStore.GroupSection.MAIN -> tabSection == SmsGroupStore.GroupSection.MAIN
+                SmsGroupStore.GroupSection.ARCHIVED -> tabSection == SmsGroupStore.GroupSection.ARCHIVED || (counts[tab.id] ?: 0) > 0
+                SmsGroupStore.GroupSection.HIDDEN -> tabSection == SmsGroupStore.GroupSection.HIDDEN || (counts[tab.id] ?: 0) > 0
+            }
+        }
+        val result = ArrayList<SmsGroupStore.GroupTab>(nonAll.size + 1)
+        if (snap.showAllTab || nonAll.isEmpty()) {
+            result.add(builtInTabs.first())
+        }
+        result.addAll(nonAll)
+        return result
+    }
+
+    fun defaultSelectedGroup(
+        context: Context,
+        section: SmsGroupStore.GroupSection,
+        counts: Map<String, Int> = emptyMap()
+    ): String {
+        val tabs = tabsForSection(context, section, counts)
+        return tabs.firstOrNull()?.id ?: SmsClassifier.GROUP_ALL
+    }
+
+    fun assignableTabs(context: Context): List<SmsGroupStore.GroupTab> =
         allTabs(context).filter { it.id != SmsClassifier.GROUP_ALL }
 
-    fun customGroups(context: Context): List<GroupTab> = snapshot(context).customGroups
+    fun customGroups(context: Context): List<SmsGroupStore.GroupTab> = SmsGroupStore.snapshot(context).customGroups
 
-    fun deletedGroups(context: Context): List<GroupTab> {
-        val snap = snapshot(context)
+    fun deletedGroups(context: Context): List<SmsGroupStore.GroupTab> {
+        val snap = SmsGroupStore.snapshot(context)
         val builtIns = builtInTabs.drop(1).filter { it.id in snap.deletedBuiltIns }
         return builtIns + snap.deletedCustoms
     }
 
-    fun mutedGroups(context: Context): Set<String> = snapshot(context).mutedGroups
+    fun mutedGroups(context: Context): Set<String> = SmsGroupStore.snapshot(context).mutedGroups
 
     fun isGroupMuted(context: Context, groupId: String): Boolean =
-        groupId != SmsClassifier.GROUP_ALL && groupId in snapshot(context).mutedGroups
+        groupId != SmsClassifier.GROUP_ALL && groupId in SmsGroupStore.snapshot(context).mutedGroups
 
     fun setGroupMuted(context: Context, groupId: String, muted: Boolean) {
         if (groupId == SmsClassifier.GROUP_ALL) return
-        val next = snapshot(context).mutedGroups.toMutableSet()
+        val next = SmsGroupStore.snapshot(context).mutedGroups.toMutableSet()
         if (muted) next.add(groupId) else next.remove(groupId)
         TextoAppearance.prefs(context).edit()
-            .putStringSet(KEY_MUTED_GROUPS, next)
+            .putStringSet(SmsGroupStore.KEY_MUTED_GROUPS, next)
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
     }
 
     fun saveOrder(context: Context, orderedIds: List<String>) {
-        val clean = orderedIds.filter { it != SmsClassifier.GROUP_ALL }.distinct()
+        val existing = SmsGroupStore.snapshot(context).tabOrder
+        val movedSet = orderedIds.filter { it != SmsClassifier.GROUP_ALL }.toSet()
+        val preservedOthers = existing.filter { it !in movedSet }
+        val clean = (orderedIds.filter { it != SmsClassifier.GROUP_ALL } + preservedOthers).distinct()
         TextoAppearance.prefs(context).edit()
-            .putString(KEY_TAB_ORDER, JSONArray(clean).toString())
+            .putString(SmsGroupStore.KEY_TAB_ORDER, JSONArray(clean).toString())
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
     }
 
     fun groupName(context: Context, groupId: String): String {
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         return (builtInTabs + snap.customGroups + snap.deletedCustoms)
             .firstOrNull { it.id == groupId }?.name ?: "All"
     }
 
-    fun createCustomGroup(context: Context, rawName: String): GroupTab? {
+    fun createCustomGroup(
+        context: Context,
+        rawName: String,
+        initialSection: SmsGroupStore.GroupSection = SmsGroupStore.GroupSection.MAIN
+    ): SmsGroupStore.GroupTab? {
         val clean = rawName.trim().take(24)
         if (clean.isEmpty()) return null
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         val existingActive = (builtInTabs + snap.customGroups).firstOrNull {
             it.name.equals(clean, ignoreCase = true)
         }
@@ -140,111 +176,188 @@ object SmsGroups {
             if (existingActive.id in snap.deletedBuiltIns) {
                 restoreGroup(context, existingActive.id)
             }
+            if (initialSection != SmsGroupStore.GroupSection.MAIN) {
+                SmsGroupStore.setGroupSection(context, existingActive.id, initialSection)
+            }
             return existingActive
         }
 
-        // If a deleted custom group has the same name, restore it cleanly
         val deletedMatch = snap.deletedCustoms.firstOrNull { it.name.equals(clean, ignoreCase = true) }
         if (deletedMatch != null) {
             restoreGroup(context, deletedMatch.id)
+            if (initialSection != SmsGroupStore.GroupSection.MAIN) {
+                SmsGroupStore.setGroupSection(context, deletedMatch.id, initialSection)
+            }
             return deletedMatch
         }
 
         val id = "custom_${System.currentTimeMillis()}"
-        val created = GroupTab(id, clean, true)
+        val created = SmsGroupStore.GroupTab(id, clean, true)
         val nextOrder = (snap.tabOrder + id).distinct()
         TextoAppearance.prefs(context).edit()
-            .putString(KEY_CUSTOM_GROUPS, serializeGroups(snap.customGroups + created))
-            .putString(KEY_TAB_ORDER, JSONArray(nextOrder).toString())
+            .putString(SmsGroupStore.KEY_CUSTOM_GROUPS, SmsGroupStore.serializeGroups(snap.customGroups + created))
+            .putString(SmsGroupStore.KEY_TAB_ORDER, JSONArray(nextOrder).toString())
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
+        if (initialSection != SmsGroupStore.GroupSection.MAIN) {
+            SmsGroupStore.setGroupSection(context, id, initialSection)
+        }
         return created
     }
 
     fun renameCustomGroup(context: Context, groupId: String, rawName: String): Boolean {
         val clean = rawName.trim().take(24)
         if (clean.isEmpty()) return false
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         if (snap.customGroups.none { it.id == groupId }) return false
         val updated = snap.customGroups.map { if (it.id == groupId) it.copy(name = clean) else it }
         TextoAppearance.prefs(context).edit()
-            .putString(KEY_CUSTOM_GROUPS, serializeGroups(updated))
+            .putString(SmsGroupStore.KEY_CUSTOM_GROUPS, SmsGroupStore.serializeGroups(updated))
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
         return true
     }
 
-    /**
-     * Soft-deletes any built-in (except All) or custom group so it can be restored later
-     * without losing its name or manual assignments.
-     */
     fun deleteGroup(context: Context, groupId: String): Boolean {
         if (groupId == SmsClassifier.GROUP_ALL) return false
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         val edit = TextoAppearance.prefs(context).edit()
         val builtIn = builtInTabs.drop(1).firstOrNull { it.id == groupId }
         if (builtIn != null) {
             val nextDeleted = snap.deletedBuiltIns + groupId
-            edit.putStringSet(KEY_DELETED_BUILTINS, nextDeleted)
+            edit.putStringSet(SmsGroupStore.KEY_DELETED_BUILTINS, nextDeleted)
             edit.apply()
-            invalidate()
+            SmsGroupStore.invalidate()
             return true
         }
         val custom = snap.customGroups.firstOrNull { it.id == groupId } ?: return false
         val remaining = snap.customGroups.filterNot { it.id == groupId }
         val nextDeletedCustoms = (snap.deletedCustoms.filterNot { it.id == groupId } + custom)
-        edit.putString(KEY_CUSTOM_GROUPS, serializeGroups(remaining))
-        edit.putString(KEY_DELETED_CUSTOMS, serializeGroups(nextDeletedCustoms))
+        edit.putString(SmsGroupStore.KEY_CUSTOM_GROUPS, SmsGroupStore.serializeGroups(remaining))
+        edit.putString(SmsGroupStore.KEY_DELETED_CUSTOMS, SmsGroupStore.serializeGroups(nextDeletedCustoms))
         edit.apply()
-        invalidate()
+        SmsGroupStore.invalidate()
         return true
     }
 
     fun restoreGroup(context: Context, groupId: String): Boolean {
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         val edit = TextoAppearance.prefs(context).edit()
         if (groupId in snap.deletedBuiltIns) {
-            edit.putStringSet(KEY_DELETED_BUILTINS, snap.deletedBuiltIns - groupId)
+            edit.putStringSet(SmsGroupStore.KEY_DELETED_BUILTINS, snap.deletedBuiltIns - groupId)
             edit.apply()
-            invalidate()
+            SmsGroupStore.invalidate()
             return true
         }
         val custom = snap.deletedCustoms.firstOrNull { it.id == groupId } ?: return false
         val nextActive = snap.customGroups.filterNot { it.id == groupId } + custom
         val nextDeleted = snap.deletedCustoms.filterNot { it.id == groupId }
-        edit.putString(KEY_CUSTOM_GROUPS, serializeGroups(nextActive))
-        edit.putString(KEY_DELETED_CUSTOMS, serializeGroups(nextDeleted))
+        edit.putString(SmsGroupStore.KEY_CUSTOM_GROUPS, SmsGroupStore.serializeGroups(nextActive))
+        edit.putString(SmsGroupStore.KEY_DELETED_CUSTOMS, SmsGroupStore.serializeGroups(nextDeleted))
         edit.apply()
-        invalidate()
+        SmsGroupStore.invalidate()
         return true
     }
 
     fun restoreAllDeletedGroups(context: Context) {
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         val mergedCustoms = (snap.customGroups + snap.deletedCustoms).distinctBy { it.id }
         TextoAppearance.prefs(context).edit()
-            .remove(KEY_DELETED_BUILTINS)
-            .remove(KEY_DELETED_CUSTOMS)
-            .putString(KEY_CUSTOM_GROUPS, serializeGroups(mergedCustoms))
+            .remove(SmsGroupStore.KEY_DELETED_BUILTINS)
+            .remove(SmsGroupStore.KEY_DELETED_CUSTOMS)
+            .putString(SmsGroupStore.KEY_CUSTOM_GROUPS, SmsGroupStore.serializeGroups(mergedCustoms))
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
     }
 
-    fun purgeDeletedCustomGroup(context: Context, groupId: String) {
-        val snap = snapshot(context)
-        val nextDeleted = snap.deletedCustoms.filterNot { it.id == groupId }
-        val cleanedSenders = snap.manualBySender.filterValues { it != groupId }
-        val cleanedThreads = snap.manualByThread.filterValues { it != groupId }
-        val cleanedOrder = snap.tabOrder.filterNot { it == groupId }
-        val cleanedMuted = snap.mutedGroups - groupId
-        TextoAppearance.prefs(context).edit()
-            .putString(KEY_DELETED_CUSTOMS, serializeGroups(nextDeleted))
-            .putString(KEY_MANUAL_SENDERS, serializeStringMap(cleanedSenders))
-            .putString(KEY_MANUAL_THREADS, serializeLongMap(cleanedThreads))
-            .putString(KEY_TAB_ORDER, JSONArray(cleanedOrder).toString())
-            .putStringSet(KEY_MUTED_GROUPS, cleanedMuted)
-            .apply()
-        invalidate()
+    fun moveGroupToSection(
+        activity: Activity,
+        groupId: String,
+        targetSection: SmsGroupStore.GroupSection,
+        onDone: (() -> Unit)? = null
+    ) {
+        if (groupId == SmsClassifier.GROUP_ALL) return
+        val policy = TextoPolicy(activity)
+        if (targetSection == SmsGroupStore.GroupSection.HIDDEN && !policy.hasPin()) {
+            PrivacyGate.showDirectPinFingerprintSetup(activity) {
+                moveGroupToSection(activity, groupId, targetSection, onDone)
+            }
+            return
+        }
+
+        val name = groupName(activity, groupId)
+        SmsGroupStore.setGroupSection(activity, groupId, targetSection)
+
+        Thread {
+            val movedCount = runCatching {
+                var count = 0
+                Realm.getDefaultInstance().use { realm ->
+                    val allConversations = realm.where(Conversation::class.java)
+                        .equalTo("blocked", false)
+                        .findAll()
+                    val matchingIds = ArrayList<Long>()
+                    for (i in 0 until allConversations.size) {
+                        val c = allConversations[i] ?: continue
+                        if (!c.isValid) continue
+                        if (resolveGroup(activity, c) == groupId) {
+                            matchingIds.add(c.id)
+                        }
+                    }
+                    count = matchingIds.size
+                    if (matchingIds.isNotEmpty()) {
+                        realm.executeTransaction {
+                            matchingIds.forEach { tid ->
+                                val c = realm.where(Conversation::class.java).equalTo("id", tid).findFirst()
+                                    ?: return@forEach
+                                when (targetSection) {
+                                    SmsGroupStore.GroupSection.MAIN -> {
+                                        c.textoLocked = false
+                                        c.archived = false
+                                    }
+                                    SmsGroupStore.GroupSection.ARCHIVED -> {
+                                        c.textoLocked = false
+                                        c.archived = true
+                                    }
+                                    SmsGroupStore.GroupSection.HIDDEN -> {
+                                        c.textoLocked = true
+                                        c.archived = true
+                                        if (android.os.Build.VERSION.SDK_INT >= 26) {
+                                            val nm = activity.getSystemService(NotificationManager::class.java)
+                                            nm.getNotificationChannel("notifications_${c.id}")?.let { ch ->
+                                                ch.name = "Protected conversation"
+                                                ch.description = "Content hidden by Texto"
+                                                nm.createNotificationChannel(ch)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (targetSection != SmsGroupStore.GroupSection.MAIN) {
+                    activity.getSystemService(NotificationManager::class.java).cancelAll()
+                }
+                activity.sendBroadcast(
+                    Intent(activity, dev.octoshrimpy.quik.feature.widget.WidgetProvider::class.java)
+                        .setAction("${activity.packageName}.action.ACTION_NOTIFY_DATASET_CHANGED")
+                )
+                count
+            }.getOrDefault(0)
+
+            activity.runOnUiThread {
+                if (!activity.isDestroyed) {
+                    val destLabel = when (targetSection) {
+                        SmsGroupStore.GroupSection.MAIN -> "Inbox"
+                        SmsGroupStore.GroupSection.ARCHIVED -> "Archive"
+                        SmsGroupStore.GroupSection.HIDDEN -> "Private Vault"
+                    }
+                    val detail = if (movedCount > 0) " ($movedCount moved)" else ""
+                    Toast.makeText(activity, "\"$name\" moved to $destLabel$detail", Toast.LENGTH_LONG).show()
+                    onDone?.invoke()
+                }
+            }
+        }.start()
     }
 
     fun assignConversation(context: Context, threadId: Long, addresses: List<String>, groupId: String?) {
@@ -254,7 +367,7 @@ object SmsGroups {
     fun assignConversations(context: Context, items: List<Pair<Long, List<String>>>, groupId: String?) {
         if (items.isEmpty()) return
         val policy = TextoPolicy(context)
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         val senders = snap.manualBySender.toMutableMap()
         val threads = snap.manualByThread.toMutableMap()
 
@@ -276,14 +389,14 @@ object SmsGroups {
         }
 
         TextoAppearance.prefs(context).edit()
-            .putString(KEY_MANUAL_SENDERS, serializeStringMap(senders))
-            .putString(KEY_MANUAL_THREADS, serializeLongMap(threads))
+            .putString(SmsGroupStore.KEY_MANUAL_SENDERS, SmsGroupStore.serializeStringMap(senders))
+            .putString(SmsGroupStore.KEY_MANUAL_THREADS, SmsGroupStore.serializeLongMap(threads))
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
     }
 
     fun hasManualAssignment(context: Context, threadId: Long, addresses: List<String>): Boolean {
-        val snap = snapshot(context)
+        val snap = SmsGroupStore.snapshot(context)
         if (snap.manualByThread.containsKey(threadId)) return true
         val policy = TextoPolicy(context)
         return addresses.size == 1 && snap.manualBySender.containsKey(policy.normalize(addresses.first()))
@@ -291,45 +404,26 @@ object SmsGroups {
 
     fun clearAllManualAssignments(context: Context) {
         TextoAppearance.prefs(context).edit()
-            .remove(KEY_MANUAL_SENDERS)
-            .remove(KEY_MANUAL_THREADS)
+            .remove(SmsGroupStore.KEY_MANUAL_SENDERS)
+            .remove(SmsGroupStore.KEY_MANUAL_THREADS)
             .apply()
-        invalidate()
+        SmsGroupStore.invalidate()
     }
 
     fun resolveGroup(context: Context, conversation: Conversation): String {
         if (!conversation.isValid) return SmsClassifier.GROUP_PERSONAL
-        val snap = snapshot(context)
-        val activeIds = buildSet {
-            if (snap.autoEnabled) {
-                builtInTabs.drop(1).forEach { if (it.id !in snap.deletedBuiltIns) add(it.id) }
-            }
-            snap.customGroups.forEach { add(it.id) }
-        }
-
-        snap.manualByThread[conversation.id]?.takeIf { it in activeIds }?.let { return it }
-
         val recipients = conversation.recipients
-        if (recipients.size == 1) {
-            val addr = recipients[0]?.address
-            if (!addr.isNullOrBlank()) {
-                val normalized = TextoPolicy(context).normalize(addr)
-                snap.manualBySender[normalized]?.takeIf { it in activeIds }?.let { return it }
-            }
-        }
-
-        if (!snap.autoEnabled) return SmsClassifier.GROUP_ALL
-
         val addresses = recipients.mapNotNull { it.address.takeIf(String::isNotBlank) }
         val hasContact = recipients.any { it.contact != null }
         val snippet = conversation.snippet.orEmpty()
-        val autoGroup = SmsClassifier.classify(
+        return SmsGroupStore.resolveGroupId(
+            context = context,
+            threadId = conversation.id,
             addresses = addresses,
             title = conversation.getTitle(),
             snippet = snippet,
             hasContact = hasContact
         )
-        return if (autoGroup in activeIds) autoGroup else SmsClassifier.GROUP_ALL
     }
 
     fun isConversationMutedByGroup(context: Context, conversation: Conversation): Boolean {
@@ -340,113 +434,5 @@ object SmsGroups {
     fun matchesGroup(context: Context, conversation: Conversation, selectedGroupId: String): Boolean {
         if (selectedGroupId == SmsClassifier.GROUP_ALL) return true
         return resolveGroup(context, conversation) == selectedGroupId
-    }
-
-    private fun invalidate() {
-        cached = null
-        revision++
-    }
-
-    private fun snapshot(context: Context): Snapshot {
-        val prefs = TextoAppearance.prefs(context)
-        val autoEnabled = prefs.getBoolean(KEY_AUTO_ENABLED, true)
-        val current = cached
-        val rev = revision
-        if (current != null && current.rev == rev && current.autoEnabled == autoEnabled) return current
-
-        val customGroups = parseGroups(prefs.getString(KEY_CUSTOM_GROUPS, null))
-        val deletedBuiltIns = prefs.getStringSet(KEY_DELETED_BUILTINS, emptySet())?.toSet() ?: emptySet()
-        val deletedCustoms = parseGroups(prefs.getString(KEY_DELETED_CUSTOMS, null))
-        val tabOrder = parseStringList(prefs.getString(KEY_TAB_ORDER, null))
-        val muted = prefs.getStringSet(KEY_MUTED_GROUPS, emptySet())?.toSet() ?: emptySet()
-        val manualSenders = parseStringMap(prefs.getString(KEY_MANUAL_SENDERS, null))
-        val manualThreads = parseLongMap(prefs.getString(KEY_MANUAL_THREADS, null))
-
-        val fresh = Snapshot(
-            rev = rev,
-            autoEnabled = autoEnabled,
-            customGroups = customGroups,
-            deletedBuiltIns = deletedBuiltIns,
-            deletedCustoms = deletedCustoms,
-            tabOrder = tabOrder,
-            mutedGroups = muted,
-            manualBySender = manualSenders,
-            manualByThread = manualThreads
-        )
-        cached = fresh
-        return fresh
-    }
-
-    private fun serializeGroups(groups: List<GroupTab>): String {
-        val arr = JSONArray()
-        groups.forEach { g ->
-            arr.put(JSONObject().apply {
-                put("id", g.id)
-                put("name", g.name)
-            })
-        }
-        return arr.toString()
-    }
-
-    private fun parseGroups(raw: String?): List<GroupTab> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) { i ->
-                val obj = arr.getJSONObject(i)
-                GroupTab(obj.getString("id"), obj.getString("name"), true)
-            }.filter { it.id.isNotBlank() && it.name.isNotBlank() }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun parseStringList(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun serializeStringMap(map: Map<String, String>): String {
-        val obj = JSONObject()
-        map.forEach { (k, v) -> obj.put(k, v) }
-        return obj.toString()
-    }
-
-    private fun parseStringMap(raw: String?): Map<String, String> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return runCatching {
-            val obj = JSONObject(raw)
-            val result = HashMap<String, String>(obj.length())
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val v = obj.optString(k)
-                if (k.isNotBlank() && v.isNotBlank()) result[k] = v
-            }
-            result
-        }.getOrDefault(emptyMap())
-    }
-
-    private fun serializeLongMap(map: Map<Long, String>): String {
-        val obj = JSONObject()
-        map.forEach { (k, v) -> obj.put(k.toString(), v) }
-        return obj.toString()
-    }
-
-    private fun parseLongMap(raw: String?): Map<Long, String> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return runCatching {
-            val obj = JSONObject(raw)
-            val result = HashMap<Long, String>(obj.length())
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val id = k.toLongOrNull()
-                val v = obj.optString(k)
-                if (id != null && v.isNotBlank()) result[id] = v
-            }
-            result
-        }.getOrDefault(emptyMap())
     }
 }

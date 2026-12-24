@@ -13,19 +13,19 @@ object ThreadActions {
         val state = Realm.getDefaultInstance().use { r -> r.where(Conversation::class.java).equalTo("id",id).findFirst()?.let { it.textoLocked to it.archived } } ?: return
         if(state.first && !PrivacyGate.unlocked) return
         val isNormalInbox = !state.first && !state.second
-        val labels = if(state.first) arrayOf("Move to normal messages", "Move to archive (remove lock)", "Move to recycle bin")
-            else if(state.second) arrayOf("Move to normal messages", "Lock & archive this number", "Move to recycle bin", "Select multiple")
+        val labels = if(state.first) arrayOf("Move to group…", "Move to normal messages", "Move to archive (remove lock)", "Move to recycle bin")
+            else if(state.second) arrayOf("Move to group…", "Move to normal messages", "Lock & archive this number", "Move to recycle bin", "Select multiple")
             else arrayOf("Move to group…", "Archive", "Lock & archive this number", "Move to recycle bin", "Select multiple")
         dev.texto.privacy.TextoDialogs.builder(activity).setTitle("Conversation actions")
             .setItems(labels) { _, rawWhich ->
-                if (isNormalInbox && rawWhich == 0) {
+                if (rawWhich == 0) {
                     showMoveToGroupDialog(activity, id, onGroupChanged)
                     return@setItems
                 }
-                val which = if (isNormalInbox) rawWhich - 1 else rawWhich
+                val which = rawWhich - 1
                 if (which == 3) { select(); return@setItems }
                 if ((state.first && which < 2) || (state.second && which == 0)) {
-                    TextoDialogs.builder(activity).setTitle(labels[which]).setMessage("This changes the number rules for every conversation containing these participants, including future messages.")
+                    TextoDialogs.builder(activity).setTitle(labels[rawWhich]).setMessage("This changes the number rules for every conversation containing these participants, including future messages.")
                         .setNegativeButton("Cancel",null).setPositiveButton("Move") { _,_ -> moveOut(activity,id,state.first && which == 1) }.show()
                     return@setItems
                 }

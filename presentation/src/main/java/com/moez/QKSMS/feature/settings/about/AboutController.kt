@@ -71,6 +71,14 @@ class AboutController : QkController<AboutControllerBinding, AboutView, Unit, Ab
 
     override fun onViewCreated() {
         binding.version.summary = BuildConfig.VERSION_NAME
+        val checkBtn = com.google.android.material.button.MaterialButton(binding.root.context).apply {
+            setIconResource(R.drawable.ic_sync_black_24dp)
+            text = "Check for updates on GitHub"
+            isAllCaps = false
+            setOnClickListener { activity?.let { dev.texto.privacy.GitHubUpdater.checkNow(it, silent = false) } }
+        }
+        binding.preferences.addView(checkBtn, 1)
+        dev.texto.privacy.TextoAppearance.styleSettingsCard(checkBtn)
     }
 
     override fun onAttach(view: View) {

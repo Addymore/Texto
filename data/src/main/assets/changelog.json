@@ -1,5 +1,23 @@
 [
   {
+    "versionCode": 2352,
+    "versionName": "1.8.8",
+    "added": [
+      "Move entire SMS groups to Archive or Private Vault (long-press any group tab), with new incoming messages automatically routed to that group's section.",
+      "Identical card-styled SMS group tabs in Archive and Private Vault.",
+      "Option to hide or show the 'All' group tab.",
+      "Offline Carrier & Ads filter that groups telecom promotions and USSD bundle ads automatically.",
+      "GitHub Release update checker with in-app APK download and install prompt.",
+      "New OLED tinted card finish in Themes."
+    ],
+    "improved": [
+      "Reorganized Settings into 6 clean sections and removed duplicate Theme/Black/Text-size entries.",
+      "Cleaned up Themes by removing the duplicate Accent tint finish and showing card/gradient sub-options only when relevant."
+    ],
+    "fixed": [],
+    "removed": []
+  },
+  {
     "versionCode": 2351,
     "versionName": "1.8.7",
     "added": [

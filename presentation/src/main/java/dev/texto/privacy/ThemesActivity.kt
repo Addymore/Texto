@@ -118,33 +118,53 @@ class ThemesActivity : QkThemedActivity() {
         row("Color wheel","Choose any color") { customAccent() }
         if(android.os.Build.VERSION.SDK_INT >= 31) toggle("Use wallpaper colors","dynamic_colors",false)
         val modes=arrayOf("System","Light","Dark","Scheduled")
-        row("Appearance",modes[prefs.nightMode.get().coerceIn(0,3)]) {
+        val currentNightMode = prefs.nightMode.get().coerceIn(0,3)
+        row("Appearance",modes[currentNightMode]) {
             dialog=dev.texto.privacy.TextoDialogs.builder(this).setTitle("Appearance").setSingleChoiceItems(modes,prefs.nightMode.get()) { d,i ->
                 d.dismiss(); nightModeManager.updateNightMode(i); render()
             }.setNegativeButton("Cancel",null).show()
         }
-        content.addView(MaterialSwitch(this).apply {
-            text="Pure black in dark mode"; minHeight=dp(56); isChecked=prefs.black.get()
-            setOnCheckedChangeListener { _,checked -> prefs.black.set(checked) }
-        }.also { TextoAppearance.styleSettingsCard(it) },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
+        if (currentNightMode != 1) {
+            content.addView(MaterialSwitch(this).apply {
+                text="Pure black in dark mode"; minHeight=dp(56); isChecked=prefs.black.get()
+                setOnCheckedChangeListener { _,checked -> prefs.black.set(checked) }
+            }.also { TextoAppearance.styleSettingsCard(it) },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=dp(8) })
+        }
         label("Cards & surfaces",22f)
-        choice("Card shape","card_shape",arrayOf("Soft","Round","Minimal","Square","Pill"),arrayOf("soft","round","minimal","square","pill"),"soft")
-        choice("Card finish","card_finish",arrayOf("Tonal cards","Neutral","Accent tint","Outlined","Aurora gradient","Frosted glass","AMOLED outline","Pastel","Two-tone gradient","Bold outline","High contrast","No cards — everywhere"),arrayOf("tonal","neutral","tinted","outlined","gradient","glass","amoled","pastel","duotone","bold","contrast","none"),"tonal")
+        val rawFinish = appearance.getString("card_finish", "tonal").let { if (it == "tinted") "tonal" else it } ?: "tonal"
+        choice(
+            "Card finish",
+            "card_finish",
+            arrayOf("Tonal cards","Neutral","Outlined","Aurora gradient","Frosted glass","AMOLED outline","OLED tinted","Pastel","Two-tone gradient","Bold outline","High contrast","No cards — everywhere"),
+            arrayOf("tonal","neutral","outlined","gradient","glass","amoled","oled_tinted","pastel","duotone","bold","contrast","none"),
+            "tonal"
+        )
+        if (rawFinish != "none") {
+            choice("Card shape","card_shape",arrayOf("Soft","Round","Minimal","Square","Pill"),arrayOf("soft","round","minimal","square","pill"),"soft")
+            choice("Card size","card_size",arrayOf("Small","Medium","Large"),arrayOf("small","medium","large"),"medium")
+            choice("Card border","border_width",arrayOf("Follow finish","None","Fine","Medium","Bold"),arrayOf("auto","0","1","2","3"),"auto")
+        }
+        if (rawFinish == "gradient" || rawFinish == "duotone") {
+            choice("Gradient direction","gradient_direction",arrayOf("Diagonal","Top to bottom","Left to right"),arrayOf("diagonal","vertical","horizontal"),"diagonal")
+        }
         label("Card finish, shape, size and spacing also apply to messages inside conversations.",13f)
-        choice("Card size","card_size",arrayOf("Small","Medium","Large"),arrayOf("small","medium","large"),"medium")
-        choice("Card border","border_width",arrayOf("Follow finish","None","Fine","Medium","Bold"),arrayOf("auto","0","1","2","3"),"auto")
-        choice("Gradient direction","gradient_direction",arrayOf("Diagonal","Top to bottom","Left to right"),arrayOf("diagonal","vertical","horizontal"),"diagonal")
         choice("Spacing","density",arrayOf("Compact","Comfortable","Airy"),arrayOf("compact","comfortable","airy"),"comfortable")
         choice("Message preview","preview_lines",arrayOf("Hidden","One line","Two lines","Three lines"),arrayOf("0","1","2","3"),"2")
         choice("Unread indicator","unread_style",arrayOf("Number badge","Dot"),arrayOf("count","dot"),"count")
         toggle("Show contact avatars","list_avatars",true)
         toggle("Show message totals","message_counts",true)
-        label("Navigation",22f)
+        label("Navigation & groups",22f)
         toggle("Show bottom bar", "bottom_bar_visible", true)
-        toggle("Show SMS group tabs", "sms_groups_tabs_visible", true)
-        toggle("Auto-group SMS (Personal, Finance, Codes, Updates)", "sms_groups_auto_enabled", true)
         row("Bottom bar shortcuts", "Choose up to 5") { BottomNavigation.configure(this) { render() } }
-        label("The bottom bar is hidden while searching. All tools stay available in the menu.",13f)
+        toggle("Show SMS group tabs", "sms_groups_tabs_visible", true)
+        if (appearance.getBoolean("sms_groups_tabs_visible", true)) {
+            toggle("Show \"All\" group tab", SmsGroupStore.KEY_SHOW_ALL_TAB, true)
+            toggle("Auto-group SMS (Personal, Finance, Codes, Updates)", SmsGroupStore.KEY_AUTO_ENABLED, true)
+            if (appearance.getBoolean(SmsGroupStore.KEY_AUTO_ENABLED, true)) {
+                toggle("Carrier & Ads auto-filter", SmsGroupStore.KEY_CARRIER_ADS_ENABLED, true)
+            }
+        }
+        label("Long-press any group tab to hide/archive it or slide to reorder. Groups stay synced in Inbox, Archive and Private Vault.",13f)
         label("Your inbox",22f)
         row("Header title",appearance.getString("inbox_title","Texto").orEmpty()) { customText("Header title","inbox_title","Texto",32) }
         row("Motto",appearance.getString("inbox_motto","Messages, comfortably within reach").orEmpty()) { customText("Motto","inbox_motto","Messages, comfortably within reach",100) }
@@ -182,7 +202,6 @@ class ThemesActivity : QkThemedActivity() {
         toggle("Reduce motion","reduce_motion",false)
         toggle("Quiet in-app banner while reading","in_app_quiet_banner",true)
         label("Changes apply to public and private conversations. Your phone controls the available refresh rate.",13f)
-        row("Fonts, scheduled dark mode & more","") { startActivity(Intent(this,dev.octoshrimpy.quik.feature.settings.SettingsActivity::class.java)) }
         label("OEM-inspired presets · optional",22f)
         row("App icon",LauncherIcons.names[LauncherIcons.ids.indexOf(LauncherIcons.selected(this))]) { iconPicker() }
         label("Your current Texto theme stays unchanged. Browse a preset, then choose Apply to use it. Presets include their own palette, heading, conversation list, bubbles and navigation. Your previous theme can be restored; images and privacy settings are kept.",13f)

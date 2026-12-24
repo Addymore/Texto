@@ -3,9 +3,13 @@
     <item name="texto_message_surface" type="id" />
     <item name="texto_message_links" type="id" />
     <item name="textoDialingSettings" type="id" />
-    <string name="texto_settings_inbox_contacts">INBOX &amp; CONTACTS</string>
+    <item name="textoGroupsSettings" type="id" />
+    <item name="textoUpdatesSettings" type="id" />
+    <string name="texto_settings_inbox_contacts">INBOX &amp; GROUPS</string>
     <string name="texto_settings_messaging">SMS &amp; MMS</string>
-    <string name="texto_settings_privacy">PRIVACY</string>
+    <string name="texto_settings_privacy">PRIVACY &amp; SECURITY</string>
+    <string name="texto_settings_notifications">NOTIFICATIONS</string>
+    <string name="texto_settings_updates_about">UPDATES, SYNC &amp; ABOUT</string>
     <string name="texto_settings_dialing">Dialing country code</string>
     <item name="textoNavigationSettings" type="id" />
     <item name="texto_classic_mask" type="id" />
