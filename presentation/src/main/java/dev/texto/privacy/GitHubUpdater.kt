@@ -4,25 +4,17 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
 import dev.octoshrimpy.quik.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Checks GitHub Releases for Addymore/Texto and proposes an in-app download & install
- * when a newer version is published.
+ * Checks GitHub Releases for Addymore/Texto and notifies the user with release notes
+ * and a one-tap link to download the update (F-Droid compliant: no REQUEST_INSTALL_PACKAGES).
  */
 object GitHubUpdater {
 
@@ -42,8 +34,7 @@ object GitHubUpdater {
         val title: String,
         val notes: String,
         val htmlUrl: String,
-        val apkUrl: String?,
-        val apkName: String?
+        val apkUrl: String?
     )
 
     fun autoCheckEnabled(context: Context): Boolean =
@@ -87,8 +78,7 @@ object GitHubUpdater {
                 }
 
                 val current = BuildConfig.VERSION_NAME
-                val hasNewer = isNewerVersion(release.version, current)
-                if (!hasNewer) {
+                if (!isNewerVersion(release.version, current)) {
                     if (!silent) {
                         Toast.makeText(activity, "Texto $current is up to date", Toast.LENGTH_SHORT).show()
                     }
@@ -123,7 +113,6 @@ object GitHubUpdater {
         val notes = obj.optString("body").trim()
         val htmlUrl = obj.optString("html_url").ifBlank { REPO_WEB_RELEASES }
         var apkUrl: String? = null
-        var apkName: String? = null
         val assets = obj.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -132,12 +121,11 @@ object GitHubUpdater {
                 val url = asset.optString("browser_download_url")
                 if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
                     apkUrl = url
-                    apkName = name
                     break
                 }
             }
         }
-        return ReleaseInfo(cleanVersion, title, notes, htmlUrl, apkUrl, apkName)
+        return ReleaseInfo(cleanVersion, title, notes, htmlUrl, apkUrl)
     }
 
     private fun fetchJsonObject(endpoint: String): JSONObject? {
@@ -172,145 +160,27 @@ object GitHubUpdater {
     private fun showUpdateDialog(activity: Activity, release: ReleaseInfo, allowSkip: Boolean) {
         val notesPreview = release.notes
             .take(600)
-            .ifBlank { "A new version of Texto is available on GitHub." }
+            .ifBlank { "A new version of Texto is available on GitHub and F-Droid." }
         val msg = "Installed: ${BuildConfig.VERSION_NAME}\nAvailable: ${release.version}\n\n$notesPreview"
 
         val builder = TextoDialogs.builder(activity)
             .setTitle("Update available · ${release.version}")
             .setMessage(msg)
             .setNegativeButton("Later", null)
+            .setPositiveButton("Download update") { _, _ ->
+                openUrl(activity, release.apkUrl ?: release.htmlUrl)
+            }
 
-        if (release.apkUrl != null) {
-            builder.setPositiveButton("Update now") { _, _ ->
-                downloadAndInstall(activity, release)
+        if (allowSkip) {
+            builder.setNeutralButton("Skip version") { _, _ ->
+                TextoAppearance.prefs(activity).edit().putString(KEY_SKIPPED_VERSION, release.version).apply()
             }
-            builder.setNeutralButton(if (allowSkip) "Skip version" else "GitHub") { _, _ ->
-                if (allowSkip) {
-                    TextoAppearance.prefs(activity).edit().putString(KEY_SKIPPED_VERSION, release.version).apply()
-                } else {
-                    openUrl(activity, release.htmlUrl)
-                }
-            }
-        } else {
-            builder.setPositiveButton("Open GitHub") { _, _ ->
+        } else if (release.apkUrl != null) {
+            builder.setNeutralButton("Release notes") { _, _ ->
                 openUrl(activity, release.htmlUrl)
-            }
-            if (allowSkip) {
-                builder.setNeutralButton("Skip version") { _, _ ->
-                    TextoAppearance.prefs(activity).edit().putString(KEY_SKIPPED_VERSION, release.version).apply()
-                }
             }
         }
         builder.show()
-    }
-
-    private fun downloadAndInstall(activity: Activity, release: ReleaseInfo) {
-        val apkUrl = release.apkUrl ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
-            TextoDialogs.builder(activity)
-                .setTitle("Allow app installs")
-                .setMessage("Enable \"Install unknown apps\" for Texto so it can install updates downloaded from GitHub.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Open settings") { _, _ ->
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${activity.packageName}")
-                    )
-                    activity.startActivity(intent)
-                }
-                .show()
-            return
-        }
-
-        val d = activity.resources.displayMetrics.density
-        val statusText = TextView(activity).apply {
-            text = "Downloading ${release.apkName ?: "Texto-${release.version}.apk"}…"
-            setTextColor(TextoAppearance.readableText(activity))
-            textSize = 14f
-        }
-        val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            max = 100
-        }
-        val wrap = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((22 * d).toInt(), (16 * d).toInt(), (22 * d).toInt(), (8 * d).toInt())
-            addView(statusText)
-            addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * d).toInt() })
-        }
-        val progressDialog = TextoDialogs.builder(activity)
-            .setTitle("Updating Texto")
-            .setView(wrap)
-            .setCancelable(false)
-            .show()
-
-        Thread {
-            val fileResult = runCatching {
-                val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
-                dir.listFiles()?.forEach { it.delete() }
-                val target = File(dir, "Texto-${release.version}.apk")
-                val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 15_000
-                    readTimeout = 30_000
-                    setRequestProperty("User-Agent", "Texto/${BuildConfig.VERSION_NAME}")
-                }
-                try {
-                    if (conn.responseCode !in 200..299) error("HTTP ${conn.responseCode}")
-                    val total = conn.contentLengthLong
-                    conn.inputStream.use { input ->
-                        FileOutputStream(target).use { output ->
-                            val buf = ByteArray(16 * 1024)
-                            var downloaded = 0L
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read <= 0) break
-                                output.write(buf, 0, read)
-                                downloaded += read
-                                if (total > 0) {
-                                    val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                                    activity.runOnUiThread {
-                                        if (!activity.isDestroyed) {
-                                            bar.isIndeterminate = false
-                                            bar.progress = pct
-                                            statusText.text = "Downloading… $pct%"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    target
-                } finally {
-                    conn.disconnect()
-                }
-            }
-
-            activity.runOnUiThread {
-                runCatching { progressDialog.dismiss() }
-                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                val apkFile = fileResult.getOrNull()
-                if (apkFile == null || !apkFile.exists()) {
-                    Toast.makeText(activity, "Download failed. Opening GitHub release instead.", Toast.LENGTH_LONG).show()
-                    openUrl(activity, release.htmlUrl)
-                    return@runOnUiThread
-                }
-                launchInstaller(activity, apkFile)
-            }
-        }.start()
-    }
-
-    private fun launchInstaller(activity: Activity, apkFile: File) {
-        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.update_provider", apkFile)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { activity.startActivity(intent) }
-            .onFailure {
-                Toast.makeText(activity, "Could not launch installer.", Toast.LENGTH_LONG).show()
-            }
     }
 
     private fun openUrl(activity: Activity, url: String) {
