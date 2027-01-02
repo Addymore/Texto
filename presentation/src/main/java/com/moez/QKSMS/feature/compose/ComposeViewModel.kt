@@ -191,13 +191,41 @@ class ComposeViewModel @Inject constructor(
 
 
         // Merges two potential conversation sources (constructor threadId and contact selection)
-        // into a single stream of conversations. If the conversation was deleted, notify the
-        // activity to shut down
+        // into a single stream of conversations. If the initial async lookup returns an invalid
+        // proxy (e.g., MIUI/OEM permission or sync delay), try a synchronous fallback before
+        // reporting an error instead of silently closing ComposeActivity in a flash.
+        var triedFallback = false
         disposables += selectedConversation
             .mergeWith(initialConversation)
             .filter { it.isLoaded }
-            .filter { conversation ->
-                conversation.isValid.also { if (!it) newState { copy(hasError = true) } }
+            .flatMap { conv ->
+                if (conv.isValid) {
+                    Observable.just(conv)
+                } else if (!triedFallback && threadId != 0L) {
+                    triedFallback = true
+                    Observable.fromCallable {
+                        runCatching { conversationRepo.getOrCreateConversation(threadId) }
+                        Unit
+                    }
+                        .subscribeOn(Schedulers.io())
+                        .observeOn(AndroidSchedulers.mainThread())
+                        .flatMap {
+                            val recovered = conversationRepo.getConversation(threadId)
+                            if (recovered != null && recovered.isValid) {
+                                Observable.just(recovered)
+                            } else {
+                                context.makeToast(
+                                    "Could not open conversation. Check SMS permissions in Settings → Permissions & OEM health.",
+                                    Toast.LENGTH_LONG
+                                )
+                                newState { copy(hasError = true) }
+                                Observable.empty()
+                            }
+                        }
+                } else {
+                    newState { copy(hasError = true) }
+                    Observable.empty()
+                }
             }
             .subscribe(conversation::onNext)
 
@@ -771,17 +799,92 @@ class ComposeViewModel @Inject constructor(
             .mapNotNull { messageId -> messageRepo.getMessage(messageId) }
             .withLatestFrom(conversation) { message, conv ->
                 message.emojiReactions.map { reaction ->
-                    val contactName = conv.recipients
-                        .firstOrNull { recipient ->
-                            phoneNumberUtils.compare(recipient.address, reaction.senderAddress)
-                        }
-                        ?.getDisplayName()
-                        ?: reaction.senderAddress
+                    val contactName = if (reaction.senderAddress == "Me") {
+                        "You"
+                    } else {
+                        conv.recipients
+                            .firstOrNull { recipient ->
+                                phoneNumberUtils.compare(recipient.address, reaction.senderAddress)
+                            }
+                            ?.getDisplayName()
+                            ?: reaction.senderAddress
+                    }
                     "${reaction.emoji} $contactName"
                 }
             }
             .autoDisposable(view.scope())
             .subscribe { reactions -> view.showReactionsDialog(reactions) }
+
+        // Add or toggle an emoji reaction on a selected message (Google Messages-compatible SMS reaction)
+        view.addReactionIntent
+            .withLatestFrom(conversation, state) { (messageId, emoji), conv, currentState ->
+                val threadId = if (conv.isValid) conv.id else -1L
+                val targetAddresses = if (conv.isValid) {
+                    conv.recipients.mapNotNull { it.address.takeIf(String::isNotBlank) }
+                } else emptyList()
+                val subId = currentState.subscription?.subscriptionId ?: -1
+                val sendAsGroup = currentState.sendAsGroup
+                Pair(Pair(messageId, emoji), Pair(Pair(threadId, targetAddresses), Pair(subId, sendAsGroup)))
+            }
+            .observeOn(Schedulers.io())
+            .subscribe { (msgInfo, convInfo) ->
+                val (messageId, emoji) = msgInfo
+                val (threadAndAddrs, subAndGroup) = convInfo
+                val (threadId, targetAddresses) = threadAndAddrs
+                val (subId, sendAsGroup) = subAndGroup
+                if (threadId <= 0L || targetAddresses.isEmpty()) return@subscribe
+
+                var smsPayload: String? = null
+                var removed = false
+                io.realm.Realm.getDefaultInstance().use { realm ->
+                    val target = realm.where(Message::class.java).equalTo("id", messageId).findFirst() ?: return@use
+                    val rawBody = target.getText(false).trim().ifBlank { "message" }
+                    val quoted = if (rawBody.length > 80) rawBody.take(79) + "\u2026" else rawBody
+                    val existing = target.emojiReactions.firstOrNull { it.senderAddress == "Me" && it.emoji == emoji }
+                    realm.executeTransaction {
+                        if (existing != null) {
+                            existing.deleteFromRealm()
+                            removed = true
+                        } else {
+                            target.emojiReactions.filter { it.senderAddress == "Me" }.forEach { it.deleteFromRealm() }
+                            val maxId = realm.where(dev.octoshrimpy.quik.model.EmojiReaction::class.java)
+                                .max("id")?.toLong() ?: 0L
+                            val created = dev.octoshrimpy.quik.model.EmojiReaction().apply {
+                                id = maxId + 1L
+                                reactionMessageId = -messageId
+                                senderAddress = "Me"
+                                this.emoji = emoji
+                                originalMessageText = quoted
+                                this.threadId = threadId
+                            }
+                            realm.insertOrUpdate(created)
+                            target.emojiReactions.add(created)
+                        }
+                    }
+                    smsPayload = if (removed) {
+                        "\u200a\u200c$emoji\u200c from \u200a$quoted\u200a\u200a"
+                    } else {
+                        "\u200a\u200b$emoji\u200b to \u200a$quoted\u200a\u200a"
+                    }
+                }
+
+                val payload = smsPayload ?: return@subscribe
+                sendNewMessage.execute(
+                    SendNewMessage.Params(
+                        subId = subId,
+                        threadId = threadId,
+                        addresses = targetAddresses,
+                        body = payload,
+                        attachments = emptyList(),
+                        delay = 0,
+                        sendAsGroup = sendAsGroup
+                    )
+                )
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    context.makeToast(if (removed) "Removed $emoji reaction" else "Reacted $emoji", Toast.LENGTH_SHORT)
+                }
+            }
+            .let { disposables += it }
 
         // Set the current conversation
         Observables

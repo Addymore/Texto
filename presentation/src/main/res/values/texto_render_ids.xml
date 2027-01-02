@@ -5,6 +5,8 @@
     <item name="textoDialingSettings" type="id" />
     <item name="textoGroupsSettings" type="id" />
     <item name="textoUpdatesSettings" type="id" />
+    <item name="textoPermissionsSettings" type="id" />
+    <item name="textoContactShareSettings" type="id" />
     <string name="texto_settings_inbox_contacts">INBOX &amp; GROUPS</string>
     <string name="texto_settings_messaging">SMS &amp; MMS</string>
     <string name="texto_settings_privacy">PRIVACY &amp; SECURITY</string>

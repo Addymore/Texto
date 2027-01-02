@@ -43,9 +43,12 @@ object InboxArtwork {
         val p=TextoAppearance.prefs(activity)
         title.text=p.getString("inbox_title","Texto").orEmpty().ifBlank { "Texto" }
         title.contentDescription=title.text.toString()+". Long press for Archive."
-        val motto=p.getString("inbox_motto","Messages, comfortably within reach").orEmpty()
+        val showMotto=p.getBoolean("show_inbox_motto",true)
+        val motto=p.getString("inbox_motto","Messages, comfortably within reach").orEmpty().trim()
+        val mottoVisible=showMotto && motto.isNotEmpty()
         subtitle.text=motto
-        (root as? ReachableMessagesLayout)?.restingSubtitle=motto
+        subtitle.visibility=if(mottoVisible) View.VISIBLE else View.GONE
+        (root as? ReachableMessagesLayout)?.restingSubtitle=if(mottoVisible) motto else ""
         val profile=SkinPresets.id(activity)
         if(profile.isNotEmpty()) {
             val centered=profile in listOf("samsung","honor")

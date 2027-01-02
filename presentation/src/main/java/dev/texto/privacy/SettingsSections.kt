@@ -33,6 +33,7 @@ object SettingsSections {
             ),
             R.string.texto_settings_privacy to listOf(
                 R.id.textoPrivacySettings,
+                R.id.textoPermissionsSettings,
                 R.id.textoBinSettings,
                 R.id.disableScreenshots,
                 R.id.messsageLinkHandling
@@ -41,6 +42,7 @@ object SettingsSections {
                 R.id.notifications
             ),
             R.string.texto_settings_messaging to listOf(
+                R.id.textoContactShareSettings,
                 R.id.delayed,
                 R.id.delivery,
                 R.id.signature,

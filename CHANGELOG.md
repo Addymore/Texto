@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.9 — 2 January 2027
+
+- Fixed **inbox scroll jitter / vibration** when scrolling down from the top while the header & motto are visible (`ReachableMessagesLayout` now updates header height and sibling offsets synchronously on the same frame instead of deferring to `postOnAnimation`, eliminating the nested-scroll feedback loop).
+- Added a **"Show header motto"** toggle in **Themes → Your inbox** and collapsed `textoSubtitle` cleanly (`View.GONE`) whenever the motto is hidden or empty so no blank whitespace remains.
+- Fixed **MIUI / HyperOS / OEM conversation flash-close** where opening a message thread could silently exit if the initial async Realm lookup emitted an invalid proxy: added a synchronous fallback recovery in `ComposeViewModel`, hardened `QkThemedActivity` OEM window calls, and added a **Permissions & OEM Health Manager** in **Settings → Privacy & Security** with one-tap shortcuts for Android permissions, Default SMS, Battery optimization, and MIUI/HyperOS/ColorOS permission editors.
+- Added **1-tap Pin / Unpin** directly to conversation long-press actions (alongside existing multi-select pinning) and **Pin to top** (`📌`) in the **Contacts** directory.
+- Added **Send Contact via Plain SMS** (`ContactSmsFormatter`): choose between plain SMS text or MMS contact card (vCard) when sharing a contact, or set a default in **Settings → SMS & MMS → Share contacts as**.
+- Added **Emoji Reactions** (`MessageReactionBar`): long-press any message bubble to react with quick emojis (`👍 ❤️ 😂 😮 😢 🙏 👎 🔥`), displaying reaction pills immediately and sending Google Messages / iOS-compatible SMS reactions.
+
 ## 1.8.8 — 24 December 2026
 
 - Added **Archive & Hide (Private Vault) for entire SMS groups**: long-press any group tab (or tap the active tab) to move an entire group to **Archive** or **Private Vault** — keeping the exact same card-tab group layout in Inbox, Archive, and Private Vault, and automatically routing new incoming messages for that group into its archived or hidden section.

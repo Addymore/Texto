@@ -127,21 +127,23 @@ abstract class QkThemedActivity : QkActivity() {
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         }
 
-        // Some devices don't let you modify android.R.attr.navigationBarColor
+        // Some devices (MIUI/ColorOS) throw or ignore navigationBarColor / TaskDescription tweaks
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            window.navigationBarColor = resolveThemeColor(android.R.attr.windowBackground)
+            runCatching { window.navigationBarColor = resolveThemeColor(android.R.attr.windowBackground) }
         }
 
         // Set the color for the recent apps title
-        val toolbarColor = resolveThemeColor(R.attr.colorPrimary)
-        val taskDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            ActivityManager.TaskDescription(getString(R.string.app_name), R.mipmap.ic_launcher, toolbarColor)
-        } else {
-            val icon = cachedLauncherIcon ?: BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher).also { cachedLauncherIcon = it }
-            @Suppress("DEPRECATION")
-            ActivityManager.TaskDescription(getString(R.string.app_name), icon, toolbarColor)
+        runCatching {
+            val toolbarColor = resolveThemeColor(R.attr.colorPrimary)
+            val taskDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ActivityManager.TaskDescription(getString(R.string.app_name), R.mipmap.ic_launcher, toolbarColor)
+            } else {
+                val icon = cachedLauncherIcon ?: BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher).also { cachedLauncherIcon = it }
+                @Suppress("DEPRECATION")
+                ActivityManager.TaskDescription(getString(R.string.app_name), icon, toolbarColor)
+            }
+            setTaskDescription(taskDesc)
         }
-        setTaskDescription(taskDesc)
     }
 
     override fun onPostCreate(savedInstanceState: Bundle?) {

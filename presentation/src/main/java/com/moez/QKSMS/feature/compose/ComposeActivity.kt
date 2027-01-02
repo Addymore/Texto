@@ -112,6 +112,8 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
     private var attachRotated: Boolean? = null
     private var inAppBanner: dev.texto.privacy.InAppMessageBanner.Controller? = null
     private var jumpToBottomPill: dev.texto.privacy.JumpToBottomPill? = null
+    private var reactionBar: dev.texto.privacy.MessageReactionBar? = null
+    private var selectedMessageIds: List<Long> = emptyList()
     private lateinit var binding: ComposeActivityBinding
 
     override val activityVisibleIntent: Subject<Boolean> = PublishSubject.create()
@@ -149,6 +151,7 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
     override val clearCurrentMessageIntent: Subject<Boolean> = PublishSubject.create()
     override val messageLinkAskIntent: Subject<Uri> by lazy { messageAdapter.messageLinkClicks }
     override val reactionClickIntent: Subject<Long> by lazy { messageAdapter.reactionClicks }
+    override val addReactionIntent: Subject<Pair<Long, String>> = PublishSubject.create()
     override val speechRecogniserIntent by lazy { binding.speechToTextIcon.clicks() }
     override val shadeIntent by lazy { binding.shadeBackground.clicks() }
     override val recordAudioStartStopRecording: Subject<Boolean> = PublishSubject.create()
@@ -203,7 +206,42 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
     private val pickContact = registerForActivityResult(
         ActivityResultContracts.PickContact()
     ) { uri ->
-        uri?.let { contactSelectedIntent.onNext(it) }
+        uri?.let { handlePickedContact(it) }
+    }
+
+    private fun handlePickedContact(uri: Uri) {
+        val mode = dev.texto.privacy.TextoAppearance.prefs(this).getString("share_contact_mode", "ask")
+        when (mode) {
+            "sms" -> insertContactAsPlainSms(uri)
+            "mms" -> contactSelectedIntent.onNext(uri)
+            else -> {
+                dev.texto.privacy.TextoDialogs.builder(this)
+                    .setTitle("Share contact")
+                    .setItems(arrayOf("Send as plain SMS text", "Send as MMS contact card (vCard)")) { _, which ->
+                        if (which == 0) insertContactAsPlainSms(uri)
+                        else contactSelectedIntent.onNext(uri)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun insertContactAsPlainSms(uri: Uri) {
+        Thread {
+            val formatted = runCatching { dev.texto.privacy.ContactSmsFormatter.formatAsPlainSms(this, uri) }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (formatted.isNullOrBlank()) {
+                    Toast.makeText(this, "Could not read contact details.", Toast.LENGTH_SHORT).show()
+                } else {
+                    val existing = binding.message.text?.toString().orEmpty()
+                    val combined = if (existing.isBlank()) formatted else "$existing\n$formatted"
+                    binding.message.setText(combined)
+                    binding.message.setSelection(combined.length)
+                }
+            }
+        }.start()
     }
 
     private fun getSeekBarUpdater(): ObservableSubscribeProxy<Long> {
@@ -248,6 +286,26 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
                 recyclerView = binding.messageList,
                 adapter = messageAdapter
             )
+
+            reactionBar = dev.texto.privacy.MessageReactionBar(
+                activity = this,
+                root = binding.contentView,
+                belowViewId = R.id.toolbar,
+                onEmojiChosen = { emoji ->
+                    val targetId = selectedMessageIds.firstOrNull()
+                    if (targetId != null) {
+                        addReactionIntent.onNext(targetId to emoji)
+                        messageAdapter.clearSelection()
+                    }
+                }
+            )
+
+            messageAdapter.selectionChanges
+                .autoDisposable(scope())
+                .subscribe { ids ->
+                    selectedMessageIds = ids.toList()
+                    reactionBar?.setVisible(ids.size == 1)
+                }
 
             inAppBanner = dev.texto.privacy.InAppMessageBanner.Controller(
                 activity = this,

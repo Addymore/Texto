@@ -10,19 +10,27 @@ import io.realm.Realm
 
 object ThreadActions {
     fun show(activity: Activity, id: Long, select: () -> Unit, onGroupChanged: (() -> Unit)? = null) {
-        val state = Realm.getDefaultInstance().use { r -> r.where(Conversation::class.java).equalTo("id",id).findFirst()?.let { it.textoLocked to it.archived } } ?: return
-        if(state.first && !PrivacyGate.unlocked) return
-        val isNormalInbox = !state.first && !state.second
-        val labels = if(state.first) arrayOf("Move to group…", "Move to normal messages", "Move to archive (remove lock)", "Move to recycle bin")
-            else if(state.second) arrayOf("Move to group…", "Move to normal messages", "Lock & archive this number", "Move to recycle bin", "Select multiple")
-            else arrayOf("Move to group…", "Archive", "Lock & archive this number", "Move to recycle bin", "Select multiple")
+        val state = Realm.getDefaultInstance().use { r ->
+            r.where(Conversation::class.java).equalTo("id", id).findFirst()?.let {
+                Triple(it.textoLocked, it.archived, it.pinned)
+            }
+        } ?: return
+        if (state.first && !PrivacyGate.unlocked) return
+        val pinLabel = if (state.third) "Unpin from top" else "Pin to top"
+        val labels = if (state.first) arrayOf(pinLabel, "Move to group…", "Move to normal messages", "Move to archive (remove lock)", "Move to recycle bin")
+            else if (state.second) arrayOf(pinLabel, "Move to group…", "Move to normal messages", "Lock & archive this number", "Move to recycle bin", "Select multiple")
+            else arrayOf(pinLabel, "Move to group…", "Archive", "Lock & archive this number", "Move to recycle bin", "Select multiple")
         dev.texto.privacy.TextoDialogs.builder(activity).setTitle("Conversation actions")
             .setItems(labels) { _, rawWhich ->
                 if (rawWhich == 0) {
+                    togglePinConversation(activity, id, !state.third, onGroupChanged)
+                    return@setItems
+                }
+                if (rawWhich == 1) {
                     showMoveToGroupDialog(activity, id, onGroupChanged)
                     return@setItems
                 }
-                val which = rawWhich - 1
+                val which = rawWhich - 2
                 if (which == 3) { select(); return@setItems }
                 if ((state.first && which < 2) || (state.second && which == 0)) {
                     TextoDialogs.builder(activity).setTitle(labels[rawWhich]).setMessage("This changes the number rules for every conversation containing these participants, including future messages.")
@@ -72,6 +80,33 @@ object ThreadActions {
                 }.start()
             }.show()
     }
+    private fun togglePinConversation(activity: Activity, id: Long, pinned: Boolean, onDone: (() -> Unit)? = null) {
+        Thread {
+            val result = runCatching {
+                Realm.getDefaultInstance().use { realm ->
+                    val thread = realm.where(Conversation::class.java).equalTo("id", id).findFirst() ?: return@use
+                    realm.executeTransaction { thread.pinned = pinned }
+                }
+                activity.sendBroadcast(
+                    Intent(activity, dev.octoshrimpy.quik.feature.widget.WidgetProvider::class.java)
+                        .setAction("${activity.packageName}.action.ACTION_NOTIFY_DATASET_CHANGED")
+                )
+            }
+            activity.runOnUiThread {
+                if (!activity.isDestroyed) {
+                    Toast.makeText(
+                        activity,
+                        if (result.isSuccess) {
+                            if (pinned) "Pinned to top" else "Unpinned"
+                        } else "Could not update pin state.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    onDone?.invoke()
+                }
+            }
+        }.start()
+    }
+
     fun lockConversation(activity: Activity, id: Long, onDone: (() -> Unit)? = null) {
         val policy = TextoPolicy(activity)
         if (!policy.hasPin()) {

@@ -167,7 +167,10 @@ class ThemesActivity : QkThemedActivity() {
         label("Long-press any group tab to hide/archive it or slide to reorder. Groups stay synced in Inbox, Archive and Private Vault.",13f)
         label("Your inbox",22f)
         row("Header title",appearance.getString("inbox_title","Texto").orEmpty()) { customText("Header title","inbox_title","Texto",32) }
-        row("Motto",appearance.getString("inbox_motto","Messages, comfortably within reach").orEmpty()) { customText("Motto","inbox_motto","Messages, comfortably within reach",100) }
+        toggle("Show header motto","show_inbox_motto",true)
+        if (appearance.getBoolean("show_inbox_motto", true)) {
+            row("Motto",appearance.getString("inbox_motto","Messages, comfortably within reach").orEmpty().ifBlank { "Hidden" }) { customText("Motto","inbox_motto","Messages, comfortably within reach",100) }
+        }
         row("Background image",if(appearance.contains("background_image")) "Selected" else "None") { pickImage("background_image") }
         row("Header artwork",if(appearance.contains("header_image")) "Selected" else "None") { pickImage("header_image") }
         if(appearance.contains("header_image")) {

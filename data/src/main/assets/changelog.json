@@ -1,5 +1,23 @@
 [
   {
+    "versionCode": 2353,
+    "versionName": "1.8.9",
+    "added": [
+      "Option to hide the header motto cleanly with zero leftover whitespace.",
+      "1-tap Pin/Unpin on conversation long-press and Pin to top in the Contacts list.",
+      "Send Contact via plain SMS text instead of MMS vCard (configurable in Settings).",
+      "Quick Emoji Reactions bar when long-pressing any message bubble (compatible with Google Messages & iOS).",
+      "Permissions & OEM Health Manager in Settings for MIUI, HyperOS, ColorOS, and OxygenOS."
+    ],
+    "improved": [
+      "Eliminated header scroll jitter/vibration at the top of the inbox and contacts list."
+    ],
+    "fixed": [
+      "Fixed conversations silently opening and closing in a flash on MIUI 12.5 / HyperOS and other OEMs."
+    ],
+    "removed": []
+  },
+  {
     "versionCode": 2352,
     "versionName": "1.8.8",
     "added": [

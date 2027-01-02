@@ -118,6 +118,16 @@ class SettingsController : QkController<SettingsControllerBinding, SettingsView,
             id = R.id.textoUpdatesSettings; text = "App updates (GitHub)"; isAllCaps = false
             setOnClickListener { activity?.let { showUpdatesDialog(it) } }
         })
+        binding.preferences.addView(com.google.android.material.button.MaterialButton(binding.root.context).apply {
+            setIconResource(R.drawable.ic_texto_privacy)
+            id = R.id.textoPermissionsSettings; text = "Permissions & OEM health"; isAllCaps = false
+            setOnClickListener { activity?.let { dev.texto.privacy.PermissionsHealthManager.showDialog(it) { updateTextoSummaries() } } }
+        })
+        binding.preferences.addView(com.google.android.material.button.MaterialButton(binding.root.context).apply {
+            setIconResource(R.drawable.ic_people_black_24dp)
+            id = R.id.textoContactShareSettings; text = "Share contacts as"; isAllCaps = false
+            setOnClickListener { activity?.let { showContactShareModeDialog(it) } }
+        })
         dev.texto.privacy.TextoAppearance.styleSettingsCard(dialing)
         binding.preferences.layoutTransition = null
         listOf(binding.textoPrivacySettings, binding.textoContactsSettings, binding.textoBinSettings).forEach {
@@ -176,9 +186,34 @@ class SettingsController : QkController<SettingsControllerBinding, SettingsView,
         val autoUpdate = if (dev.texto.privacy.GitHubUpdater.autoCheckEnabled(ctx)) "Auto-check on" else "Manual"
         binding.preferences.findViewById<com.google.android.material.button.MaterialButton>(R.id.textoUpdatesSettings)?.text =
             "App updates (GitHub)  ·  v${BuildConfig.VERSION_NAME} · $autoUpdate"
+        binding.preferences.findViewById<com.google.android.material.button.MaterialButton>(R.id.textoPermissionsSettings)?.text =
+            "Permissions & OEM health  ·  ${dev.texto.privacy.PermissionsHealthManager.summary(ctx)}"
+        val shareModeLabel = when (appearance.getString("share_contact_mode", "ask")) {
+            "sms" -> "Plain SMS text"
+            "mms" -> "MMS contact card (vCard)"
+            else -> "Ask every time"
+        }
+        binding.preferences.findViewById<com.google.android.material.button.MaterialButton>(R.id.textoContactShareSettings)?.text =
+            "Share contacts as  ·  $shareModeLabel"
         val policy = dev.texto.privacy.TextoPolicy(ctx)
         binding.textoPrivacySettings.text =
             "Privacy & protection  ·  ${if (policy.hasPin()) "PIN active" else "Set up PIN"}"
+    }
+
+    private fun showContactShareModeDialog(host: android.app.Activity) {
+        val prefs = dev.texto.privacy.TextoAppearance.prefs(host)
+        val keys = arrayOf("ask", "sms", "mms")
+        val labels = arrayOf("Ask every time", "Plain SMS text", "MMS contact card (vCard)")
+        val selected = keys.indexOf(prefs.getString("share_contact_mode", "ask")).coerceAtLeast(0)
+        dev.texto.privacy.TextoDialogs.builder(host)
+            .setTitle("Share contacts as")
+            .setSingleChoiceItems(labels, selected) { d, which ->
+                prefs.edit().putString("share_contact_mode", keys[which]).apply()
+                d.dismiss()
+                updateTextoSummaries()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun showGroupsSettingsDialog(host: android.app.Activity) {
