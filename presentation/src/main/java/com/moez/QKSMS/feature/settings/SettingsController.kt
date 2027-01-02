@@ -221,9 +221,16 @@ class SettingsController : QkController<SettingsControllerBinding, SettingsView,
         val showAll = dev.texto.privacy.SmsGroups.showAllTab(host)
         val autoOn = dev.texto.privacy.SmsGroups.autoEnabled(host)
         val carrierOn = dev.texto.privacy.SmsGroups.carrierAdsEnabled(host)
+        val floatingArchiveOn = dev.texto.privacy.TextoAppearance.prefs(host).getBoolean("show_floating_archive", true)
         val deletedCount = dev.texto.privacy.SmsGroups.deletedGroups(host).size
 
         val options = mutableListOf<Pair<String, () -> Unit>>(
+            (if (floatingArchiveOn) "Hide floating Archive button" else "Show floating Archive button") to {
+                dev.texto.privacy.TextoAppearance.prefs(host).edit()
+                    .putBoolean("show_floating_archive", !floatingArchiveOn)
+                    .apply()
+                updateTextoSummaries()
+            },
             (if (tabsOn) "Hide group tabs bar" else "Show group tabs bar") to {
                 dev.texto.privacy.SmsGroups.setTabsVisible(host, !tabsOn)
                 updateTextoSummaries()

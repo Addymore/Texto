@@ -108,6 +108,20 @@
             tools:listitem="@layout/conversation_list_item" />
 
         <ImageView
+            android:id="@+id/floatingArchive"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginEnd="20dp"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/circle_ripple"
+            android:contentDescription="@string/title_archived"
+            android:elevation="6dp"
+            android:padding="12dp"
+            android:src="@drawable/ic_archive_white_24dp"
+            app:layout_constraintBottom_toTopOf="@id/compose"
+            app:layout_constraintEnd_toEndOf="parent" />
+
+        <ImageView
             android:id="@+id/compose"
             android:layout_width="56dp"
             android:layout_height="56dp"

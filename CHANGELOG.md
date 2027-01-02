@@ -8,6 +8,9 @@
 - Added **1-tap Pin / Unpin** directly to conversation long-press actions (alongside existing multi-select pinning) and **Pin to top** (`📌`) in the **Contacts** directory.
 - Added **Send Contact via Plain SMS** (`ContactSmsFormatter`): choose between plain SMS text or MMS contact card (vCard) when sharing a contact, or set a default in **Settings → SMS & MMS → Share contacts as**.
 - Added **Emoji Reactions** (`MessageReactionBar`): long-press any message bubble to react with quick emojis (`👍 ❤️ 😂 😮 😢 🙏 👎 🔥`), displaying reaction pills immediately and sending Google Messages / iOS-compatible SMS reactions.
+- Resolved the **long-press conflict** between selecting a single message and selecting partial text inside a message: long-pressing a bubble now cleanly selects the full message with 1-tap **Delete message** (single message only) and **Select text** (opens a native selectable-text dialog) right on the floating action bar.
+- Added manual **Empty recycle bin now** (and per-message **Delete permanently**) inside the Recycle Bin so you don't have to wait for 30/60/90-day expiry cycles.
+- Added an optional **floating Archive button** on the Inbox screen (enabled by default; long-press it or visit **Settings → Inbox & Groups** / **Themes → Navigation & groups** to toggle).
 
 ## 1.8.8 — 24 December 2026
 

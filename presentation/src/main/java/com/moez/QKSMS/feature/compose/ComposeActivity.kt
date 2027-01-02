@@ -297,6 +297,30 @@ class ComposeActivity : QkThemedActivity(), ComposeView {
                         addReactionIntent.onNext(targetId to emoji)
                         messageAdapter.clearSelection()
                     }
+                },
+                onSelectText = {
+                    val targetId = selectedMessageIds.firstOrNull()
+                    if (targetId != null) {
+                        val text = io.realm.Realm.getDefaultInstance().use { r ->
+                            r.where(dev.octoshrimpy.quik.model.Message::class.java)
+                                .equalTo("id", targetId)
+                                .findFirst()
+                                ?.getText(false)
+                                .orEmpty()
+                        }
+                        messageAdapter.clearSelection()
+                        if (text.isNotBlank()) {
+                            dev.texto.privacy.MessageReactionBar.showSelectableTextDialog(this, text)
+                        } else {
+                            Toast.makeText(this, "No text in this message", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                },
+                onDeleteSingle = {
+                    val targetId = selectedMessageIds.firstOrNull()
+                    if (targetId != null) {
+                        showDeleteDialog(listOf(targetId))
+                    }
                 }
             )
 

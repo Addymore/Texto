@@ -164,6 +164,21 @@ class MainActivity : QkThemedActivity(), MainView {
         }
         dev.texto.privacy.InboxArtwork.apply(this, binding.textoReachable, binding.textoHeader, binding.textoTitle, binding.textoSubtitle)
         binding.textoTitle.setOnLongClickListener { binding.drawer.archived.performClick(); true }
+        binding.floatingArchive.setOnClickListener { binding.drawer.archived.performClick() }
+        binding.floatingArchive.setOnLongClickListener {
+            dev.texto.privacy.TextoDialogs.builder(this)
+                .setTitle("Hide floating Archive button?")
+                .setMessage("You can re-enable it anytime in Settings → Inbox & Groups or Themes → Navigation & groups. Long-pressing the Texto title also opens Archive.")
+                .setNegativeButton("Keep", null)
+                .setPositiveButton("Hide") { _, _ ->
+                    dev.texto.privacy.TextoAppearance.prefs(this).edit()
+                        .putBoolean("show_floating_archive", false)
+                        .apply()
+                    binding.floatingArchive.isVisible = false
+                }
+                .show()
+            true
+        }
         binding.textoReachable.onPrivatePull = { dev.texto.privacy.PrivacyGate.pullDown(this) }
         binding.textoGroupTabs.onGroupSelected = { groupId ->
             conversationsAdapter.clearSelection()
@@ -265,6 +280,14 @@ class MainActivity : QkThemedActivity(), MainView {
 
                     // Set the FAB compose icon color
                     binding.compose.setTint(theme.textPrimary)
+                    binding.floatingArchive.setBackgroundTint(
+                        androidx.core.graphics.ColorUtils.blendARGB(
+                            resolveThemeColor(android.R.attr.windowBackground),
+                            theme.theme,
+                            0.22f
+                        )
+                    )
+                    binding.floatingArchive.setTint(dev.texto.privacy.TextoAppearance.controlColor(this))
                 }
     }
 
@@ -394,6 +417,8 @@ class MainActivity : QkThemedActivity(), MainView {
         binding.drawer.rateLayout.setVisible(state.showRating)
 
         binding.compose.setVisible(state.page is Inbox || state.page is Archived)
+        binding.floatingArchive.isVisible = state.page is Inbox &&
+            dev.texto.privacy.TextoAppearance.prefs(this).getBoolean("show_floating_archive", true)
         conversationsAdapter.emptyView = binding.empty.takeIf {
             state.page is Inbox || state.page is Archived
         }

@@ -3,4 +3,6 @@
 - Fixed conversations opening and closing in a flash on MIUI/HyperOS and added a Permissions & OEM Health Manager in Settings.
 - Added 1-tap Pin/Unpin in conversation actions and Contact pinning in Contacts.
 - Added Send Contact as plain SMS text (instead of MMS vCard).
-- Added quick Emoji Reactions when long-pressing messages.
+- Added quick Emoji Reactions, 1-tap single-message Delete, and conflict-free Select text on message long-press.
+- Added manual Empty Recycle Bin button in Recycle Bin.
+- Added optional floating Archive button (enabled by default; long-press or toggle in Settings to hide).

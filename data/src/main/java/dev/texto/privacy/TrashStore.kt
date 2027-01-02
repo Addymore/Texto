@@ -75,29 +75,55 @@ class TrashStore(context: Context) {
 
     fun purgeExpired(): Boolean = synchronized(lock) {
         val days = TrashRetention.days(TextoPolicy(app).preferences.getInt("bin_days", 30))
+        purgeMessages { TrashRetention.expired(it.trashedAt, days, System.currentTimeMillis()) }.first
+    }
+
+    /** Permanently empties all messages currently in the recycle bin immediately. */
+    fun emptyAll(): Pair<Boolean, Int> = synchronized(lock) {
+        purgeMessages { true }
+    }
+
+    /** Permanently removes specific trashed messages immediately. */
+    fun purgeIds(ids: Collection<Long>): Pair<Boolean, Int> = synchronized(lock) {
+        val idSet = ids.toSet()
+        if (idSet.isEmpty()) return@synchronized true to 0
+        purgeMessages { it.id in idSet }
+    }
+
+    private fun purgeMessages(predicate: (Message) -> Boolean): Pair<Boolean, Int> {
         var success = true
+        var removedCount = 0
         Realm.getDefaultInstance().use { realm ->
-            val expired = realm.where(Message::class.java).greaterThan("trashedAt", 0L).findAll()
-                .filter { TrashRetention.expired(it.trashedAt, days, System.currentTimeMillis()) }
-            for (message in expired) {
+            realm.refresh()
+            val targets = realm.where(Message::class.java).greaterThan("trashedAt", 0L).findAll()
+                .filter(predicate)
+            val touchedThreads = mutableSetOf<Long>()
+            for (message in targets) {
                 try {
                     val uri = message.getUri()
                     if (uri != Uri.EMPTY) {
                         app.contentResolver.delete(uri, null, null)
-                        val removed = app.contentResolver.query(uri,arrayOf("_id"),null,null,null)?.use { !it.moveToFirst() } ?: false
+                        val removed = app.contentResolver.query(uri, arrayOf("_id"), null, null, null)?.use { !it.moveToFirst() } ?: true
                         check(removed) { "Provider retained the message; retry cleanup later" }
                     }
-                    val mark = key(message); val thread = message.threadId
+                    val mark = key(message)
+                    val thread = message.threadId
+                    touchedThreads += thread
                     realm.executeTransaction {
                         message.parts.deleteAllFromRealm()
                         message.deleteFromRealm()
-                        refresh(realm, listOf(thread))
                     }
                     check(marks.edit().remove(mark).commit())
-                } catch (_: Exception) { success = false }
+                    removedCount++
+                } catch (_: Exception) {
+                    success = false
+                }
+            }
+            if (touchedThreads.isNotEmpty()) {
+                realm.executeTransaction { refresh(realm, touchedThreads) }
             }
         }
-        success
+        return success to removedCount
     }
 
     companion object {

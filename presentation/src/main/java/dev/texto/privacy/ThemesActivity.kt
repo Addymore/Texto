@@ -155,6 +155,7 @@ class ThemesActivity : QkThemedActivity() {
         toggle("Show message totals","message_counts",true)
         label("Navigation & groups",22f)
         toggle("Show bottom bar", "bottom_bar_visible", true)
+        toggle("Show floating Archive button", "show_floating_archive", true)
         row("Bottom bar shortcuts", "Choose up to 5") { BottomNavigation.configure(this) { render() } }
         toggle("Show SMS group tabs", "sms_groups_tabs_visible", true)
         if (appearance.getBoolean("sms_groups_tabs_visible", true)) {

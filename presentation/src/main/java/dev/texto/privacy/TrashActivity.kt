@@ -40,6 +40,42 @@ class TrashActivity : AppCompatActivity() {
                 }.setNegativeButton("Cancel", null).show()
         } })
         val entries = Realm.getDefaultInstance().use { realm -> realm.refresh(); realm.copyFromRealm(realm.where(Message::class.java).greaterThan("trashedAt", 0L).sort("trashedAt", Sort.DESCENDING).findAll()) }
+        if (entries.isNotEmpty()) {
+            root.addView(MaterialButton(this).apply {
+                text = "Empty recycle bin now (${entries.size})"
+                setIconResource(R.drawable.ic_delete_white_24dp)
+                TextoAppearance.styleSettingsCard(this)
+                setOnClickListener {
+                    dialog = TextoDialogs.builder(this@TrashActivity)
+                        .setTitle("Empty recycle bin?")
+                        .setMessage("Permanently delete all ${entries.size} trashed message(s)? This cannot be undone.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Empty now") { _, _ ->
+                            if (!PrivacyGate.unlocked) return@setPositiveButton
+                            Thread {
+                                val res = runCatching { TrashStore(this@TrashActivity).emptyAll() }
+                                runOnUiThread {
+                                    if (!isDestroyed && PrivacyGate.unlocked) {
+                                        val pair = res.getOrNull()
+                                        if (pair != null && pair.second > 0) {
+                                            Toast.makeText(
+                                                this@TrashActivity,
+                                                if (pair.first) "Recycle bin emptied (${pair.second} deleted)"
+                                                else "Deleted ${pair.second}; some items could not be removed yet.",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                            render()
+                                        } else {
+                                            Toast.makeText(this@TrashActivity, "Could not empty recycle bin. Ensure Texto is your default SMS app.", Toast.LENGTH_LONG).show()
+                                            render()
+                                        }
+                                    }
+                                }
+                            }.start()
+                        }.show()
+                }
+            })
+        }
         if (entries.isEmpty()) root.addView(TextView(this).apply { text = "Your recycle bin is empty"; textSize = 18f; setTextColor(ink) })
         val list = ListView(this).apply { divider = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT); dividerHeight = (8*d).toInt() }
         val date = DateFormat.getDateInstance(DateFormat.MEDIUM)
@@ -51,8 +87,21 @@ class TrashActivity : AppCompatActivity() {
         }
         list.setOnItemClickListener { _, _, position, _ ->
             val message = entries[position]
-            dialog = dev.texto.privacy.TextoDialogs.builder(this).setTitle("Restore message?").setMessage(message.getSummary())
-                .setNegativeButton("Cancel", null).setPositiveButton("Restore") { _, _ ->
+            dialog = dev.texto.privacy.TextoDialogs.builder(this).setTitle("Trashed message").setMessage(message.getSummary())
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Delete permanently") { _, _ ->
+                    if (!PrivacyGate.unlocked) return@setNeutralButton
+                    Thread {
+                        val result = runCatching { TrashStore(this).purgeIds(listOf(message.id)) }
+                        runOnUiThread {
+                            if (!isDestroyed && PrivacyGate.unlocked) {
+                                result.onSuccess { render() }
+                                    .onFailure { Toast.makeText(this, "Could not delete permanently.", Toast.LENGTH_LONG).show() }
+                            }
+                        }
+                    }.start()
+                }
+                .setPositiveButton("Restore") { _, _ ->
                     if (!PrivacyGate.unlocked) return@setPositiveButton
                     Thread {
                         val result = runCatching { TrashStore(this).restore(listOf(message.id)) }
